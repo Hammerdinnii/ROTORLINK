@@ -1,0 +1,46 @@
+# Deletes the desktop app builds (build.yml) and the web app they carry once they are three days
+# old. Each run of build.yml saves about 270 MB; when the account's Actions storage is full, every
+# workflow fails at its upload step, CI's bundle and site included. Releases keep their own copies
+# (GitHub Releases), and CI's bundle and site are left to expire by themselves (14 days), since
+# `rl web` downloads them. Runs daily, on demand, and when this file changes on main.
+name: Clean up old app builds
+
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/cleanup.yml"]
+
+permissions:
+  actions: write
+
+concurrency:
+  group: cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Delete app builds older than three days
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cutoff=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          # every page first: deleting while paging would shift the pages under the listing
+          gh api --paginate "repos/$REPO/actions/artifacts?per_page=100" --jq \
+            ".artifacts[] | select(.expired | not) | select(.name | test(\"^(ROTORLINK|OPENDJ)-|^companion-web\$\"))
+             | select(.created_at < \"$cutoff\") | \"\(.id) \(.size_in_bytes) \(.name) \(.created_at)\"" > old.txt
+          echo "$(wc -l < old.txt) app build(s) older than $cutoff"
+          freed=0
+          while read -r id size name created; do
+            gh api -X DELETE "repos/$REPO/actions/artifacts/$id"
+            freed=$((freed + size))
+            echo "deleted $name ($created)"
+          done < old.txt
+          echo "freed $((freed / 1048576)) MB; GitHub recounts the storage within 6 to 12 hours"

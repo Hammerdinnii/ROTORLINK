@@ -4,7 +4,8 @@
 #  - every pull request / push that touches companion/: test, build, smoke test,
 #    upload "ROTORLINK-Setup-windows-x64" (the installer), "ROTORLINK-windows-x64"
 #    (the same program as a portable zip) and "ROTORLINK-macos-arm64" (Actions
-#    tab -> run -> Artifacts at the bottom);
+#    tab -> run -> Artifacts at the bottom), kept 3 days: about 270 MB a run, and
+#    the account's Actions storage is small (cleanup.yml removes older ones);
 #  - a tag like v0.2.0: the same, then a GitHub Release with all three attached;
 #  - "Run workflow" on the Actions tab: build on demand.
 #
@@ -70,7 +71,7 @@ jobs:
           name: companion-web
           path: host/web/build
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
 
   build:
     name: Build ${{ matrix.label }}
@@ -163,7 +164,7 @@ jobs:
           name: ROTORLINK-Setup-windows-x64
           path: companion/installer/ROTORLINK-Setup-windows-x64.exe
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 3
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
@@ -188,7 +189,7 @@ jobs:
           name: ROTORLINK-${{ matrix.label }}
           path: companion/ROTORLINK-${{ matrix.label }}.zip
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 3
 
   release:
     name: Release
