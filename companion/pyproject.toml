@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rotorlink"
+version = "0.5.0"
+description = "ROTORLINK — a free, open Companion for DJI Goggles 3 & N3 (Sim Display, 5.8G Analog VRX, head tracking, modular plugins)"
+readme = "../README.md"
+requires-python = ">=3.9"
+license = { text = "AGPL-3.0-or-later" }
+authors = [{ name = "Hammerdinnii" }]
+keywords = ["dji", "goggles", "fpv", "sim", "usb", "head-tracking", "analog-vrx", "rotorlink"]
+
+# Runtime dependencies. The GUI (PySide6) and the USB service-mode entry (pyusb)
+# are optional extras so that the engine, CLI, dashboard and tests run on a bare
+# Python install (and in CI) without them. ffmpeg and adb are external programs.
+dependencies = []
+
+[project.optional-dependencies]
+gui = ["PySide6>=6.5"]
+usb = ["pyusb>=1.2", "libusb-package>=1.0.26"]   # pyusb + a bundled libusb for the DUML packet
+all = ["PySide6>=6.5", "pyusb>=1.2", "libusb-package>=1.0.26"]
+dev = ["pytest>=7", "ruff>=0.4"]
+build = ["pyinstaller>=6.6"]  # packaging/rotorlink.spec: the Windows/macOS apps
+
+[project.scripts]
+rotorlink = "opendj.__main__:main"
+opendj = "opendj.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/hammerdinnii/rotorlink"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["opendj*", "rotorlink*"]
+
+[tool.setuptools.package-data]
+"opendj" = ["dashboard/web/*", "assets/web/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110
+target-version = "py39"
+
+[tool.ruff.lint]
+# Correctness (pyflakes) + pycodestyle errors + import order. Modernization
+# rules (UP*) are intentionally off: the codebase targets 3.9 and uses
+# typing.Optional/List with `from __future__ import annotations` on purpose.
+select = ["E", "F", "I"]

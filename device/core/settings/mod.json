@@ -1,0 +1,14 @@
+{
+  "schema": 2,
+  "id": "core.settings",
+  "name": "Settings",
+  "version": "1.3.1",
+  "summary": "The goggles' console (More → ROTORLINK): Home, a page per installed mod with its switches, settings and status, and the logs.",
+  "license": "AGPL-3.0-or-later",
+  "build": { "bins": { "rotorlink_settings": { "src": ["settings.c"], "use": ["ui"] } } },
+  "assets": ["assets/settings-icon.rgba"],
+  "menu": [
+    { "label": "ROTORLINK", "subtitle": "The installed mods: their switches, settings, status and logs", "icon": "assets/settings-icon.rgba",
+      "run": "rotorlink_settings", "priority": 100 }
+  ]
+}

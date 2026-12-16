@@ -1,0 +1,56 @@
+# The web app on GitHub Pages: https://<owner>.github.io/ROTORLINK/app/ (the repository's
+# Settings → Pages → Source must be "GitHub Actions"). Published from release tags, or by hand
+# (Actions → Pages → Run workflow) from the branch chosen there.
+name: Pages
+run-name: Pages · ${{ github.ref_name }}
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # a release tag gives the plain version; a run by hand <version>-dev-<commit>
+      RL_VERSION_SUFFIX: ${{ startsWith(github.ref, 'refs/tags/v') && 'none' || '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: ./rl dev build --no-cache
+      - name: Build the site under the repository's path
+        run: ./rl web --build --base="/${GITHUB_REPOSITORY#*/}" --bundle="$(ls out/rotorlink-*.zip)"
+        env:
+          VITE_RL_REPO: ${{ github.server_url }}/${{ github.repository }}
+      - name: The built site works offline
+        run: ./node_modules/.bin/tsx --test host/web/test/site.test.ts
+        env:
+          RL_SITE_TEST: "1"
+          RL_SITE_KIND: official
+      # Pages has no rewrites: deep links (/mod/...) get the app's fallback page on a first visit
+      - run: cp host/web/build/fallback.html host/web/build/404.html
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: host/web/build
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}app/
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

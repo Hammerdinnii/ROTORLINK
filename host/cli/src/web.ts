@@ -1,0 +1,288 @@
+// rl web — the one command to try a branch: bundle the working tree (or this
+// commit's CI bundle when there is no NDK) into the site and start it.
+// --build writes the static site instead (what CI deploys).
+// --pr=<n> serves the site CI built for a pull request, unchanged, on a
+// localhost port of its own (WebUSB grants and the stored ADB key are per
+// origin, so a PR never shares them with your own dev server).
+// The app talks to the public mod proxy unless --local-proxy starts one with
+// the dev server (host/cli/src/proxy-dev.ts).
+import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { extname, join, normalize, relative, sep } from "node:path";
+import { isDeepStrictEqual, promisify } from "node:util";
+import { readBundle } from "../../core/src/bundle.ts";
+import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
+import { isCore, validateManifest } from "../../core/src/mod/manifest.ts";
+import { build, findNdk, localBuildModDirs, selectBuildMods, trackedBuildModDirs } from "./build.ts";
+import { watchLocalMods } from "./local-watch.ts";
+import { proxyOptions } from "./proxy-options.ts";
+import { ROOT, register, type Args } from "./registry.ts";
+
+const WEB = join(ROOT, "host/web");
+
+export function selectedLocalMods(root: string) {
+  const localDirs = new Set(localBuildModDirs(root));
+  return selectBuildMods(root, {}).filter(({ dir }) => localDirs.has(dir))
+    .map((mod) => ({ ...mod, directory: relative(join(root, "mods-external"), mod.dir) }));
+}
+
+export function devServerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...env, NODE_ENV: "development" };
+}
+
+export function launchVite(env: NodeJS.ProcessEnv): ChildProcess {
+  const vite = join(ROOT, "node_modules/vite/bin/vite.js");
+  return spawn(process.execPath, [vite, "dev", "--open", "/app/"], { cwd: WEB, env, stdio: "inherit" });
+}
+
+async function serveLocalMods(dirs: string[], env: NodeJS.ProcessEnv, out: (s: string) => void, experimental: boolean): Promise<number> {
+  const updateLocalIds = () => {
+    const mods = selectedLocalMods(ROOT);
+    env.VITE_RL_LOCAL_MODS = JSON.stringify(mods.map(({ manifest, directory }) => ({ id: manifest.id, directory })));
+    env.RL_LIVE_PANEL_MODS = JSON.stringify(mods.map(({ manifest, dir }) => ({ id: manifest.id, dir, panel: manifest.web?.panel })));
+  };
+  updateLocalIds();
+  const tmp = mkdtempSync(join(tmpdir(), "rl-local-mods-"));
+  env.RL_LIVE_BUNDLE_DIR = tmp;
+  writeFileSync(join(tmp, "changed"), "initial");
+  writeFileSync(join(tmp, "ready"), "initial");
+  copyFileSync(join(WEB, "static/bundle/rotorlink.zip"), join(tmp, "bundle.zip"));
+  const controller = new AbortController();
+  const vite = join(ROOT, "node_modules/vite/bin/vite.js");
+  let stopping = false, restarting = false;
+  let child = launchVite(env);
+  let active: Promise<void> = Promise.resolve();
+  let finish: (code: number) => void = () => { };
+  const ended = new Promise<number>((resolve) => { finish = resolve; });
+  const monitor = () => {
+    child.once("error", (error) => { out(`dev server failed: ${error.message}`); finish(1); });
+    child.once("exit", (code) => { if (!restarting && !stopping) finish(code ?? 1); });
+  };
+  monitor();
+  let closeWatch: () => void;
+  try {
+    closeWatch = watchLocalMods(dirs, (webOnly) => {
+      active = (async () => {
+        const revision = readFileSync(join(tmp, "changed"), "utf8");
+        out("local mod changed; rebuilding…");
+        try {
+          const { stdout } = await promisify(execFile)(process.execPath, [
+            ...process.execArgv, join(ROOT, "host/cli/src/main.ts"), "dev", "build", "--json", `--out=${tmp}`,
+            ...(experimental ? ["--experimental"] : []),
+          ], { cwd: ROOT, env, signal: controller.signal, maxBuffer: 2 * 1024 * 1024 });
+          const result = JSON.parse(stdout.trim().split("\n").at(-1) ?? "") as { ok?: boolean; zip?: string; error?: string };
+          if (!result.ok || !result.zip) throw new Error(result.error ?? "local mod build returned no bundle");
+          updateLocalIds();
+          if (stopping) return;
+          if (webOnly) {
+            copyFileSync(join(ROOT, result.zip), join(tmp, "bundle.zip"));
+            writeFileSync(join(tmp, "ready"), revision);
+            out("local mod bundle rebuilt; preview again to use it");
+            return;
+          }
+          restarting = true;
+          if (child.exitCode === null && child.signalCode === null) {
+            const exited = once(child, "exit");
+            if (!child.kill("SIGTERM")) throw new Error("could not stop dev server for reload");
+            await exited;
+          }
+          if (stopping) return;
+          copyFileSync(join(ROOT, result.zip), join(WEB, "static/bundle/rotorlink.zip"));
+          copyFileSync(join(ROOT, result.zip), join(tmp, "bundle.zip"));
+          writeFileSync(join(tmp, "ready"), revision);
+          child = spawn(process.execPath, [vite, "dev"], { cwd: WEB, env, stdio: "inherit" });
+          restarting = false;
+          monitor();
+          out("local mod bundle rebuilt; reload the app to use it");
+        } catch (error) {
+          if (!stopping) {
+            const e = error as Error & { stdout?: string; stderr?: string };
+            writeFileSync(join(tmp, "failure"), JSON.stringify({ revision, message: e.stdout?.trim() || e.stderr?.trim() || e.message }));
+          }
+          throw error;
+        }
+      })();
+      return active;
+    }, (error) => {
+      if (!stopping) {
+        const e = error as Error & { stdout?: string; stderr?: string };
+        out(`local mod rebuild/watch failed: ${e.stdout?.trim() || e.stderr?.trim() || e.message}`);
+        if (restarting) finish(1);
+      }
+    }, (error) => {
+      out(`local mod watcher failed: ${error instanceof Error ? error.message : String(error)}`);
+      finish(1);
+    });
+  } catch (error) {
+    child.kill("SIGTERM");
+    rmSync(tmp, { recursive: true, force: true });
+    throw error;
+  }
+  const interrupt = () => finish(0);
+  process.once("SIGINT", interrupt);
+  process.once("SIGTERM", interrupt);
+  try { return await ended; }
+  finally {
+    stopping = true;
+    closeWatch();
+    controller.abort();
+    const exited = child.exitCode === null && child.signalCode === null ? once(child, "exit") : null;
+    if (exited) child.kill("SIGTERM");
+    await active.catch(() => { });
+    if (exited) await exited;
+    process.off("SIGINT", interrupt);
+    process.off("SIGTERM", interrupt);
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** Download the "bundle" artifact of the successful CI run for a commit. */
+export function ciBundle(sha: string, repo: string[] = []): string {
+  const runs = JSON.parse(execFileSync("gh", ["run", "list", ...repo, "--commit", sha, "--workflow", "ci.yml",
+    "--json", "databaseId,conclusion"]).toString()) as { databaseId: number; conclusion: string }[];
+  const run = runs.find((r) => r.conclusion === "success");
+  if (!run) throw new Error(`no successful CI run for ${sha.slice(0, 8)}`);
+  const dir = mkdtempSync(join(tmpdir(), "rl-ci-"));
+  execFileSync("gh", ["run", "download", String(run.databaseId), ...repo, "-n", "bundle", "-D", dir]);
+  const zip = readdirSync(dir).find((f) => f.endsWith(".zip"));
+  if (!zip) throw new Error("the CI run has no bundle artifact");
+  return join(dir, zip);
+}
+
+/** Download an artifact of the newest successful CI run of a PR into a temp dir. */
+function prArtifact(pr: string, name: string, repo: string[]): { dir: string; sha: string } {
+  const sha = execFileSync("gh", ["pr", "view", pr, ...repo, "--json", "headRefOid", "-q", ".headRefOid"]).toString().trim();
+  const runs = JSON.parse(execFileSync("gh", ["run", "list", ...repo, "--commit", sha, "--workflow", "ci.yml",
+    "--json", "databaseId,conclusion,event"]).toString()) as { databaseId: number; conclusion: string; event: string }[];
+  // the pull_request run labels its site as a preview ("Try" first, journal says which PR)
+  const ok = runs.filter((r) => r.conclusion === "success");
+  const run = ok.find((r) => r.event === "pull_request") ?? ok[0];
+  if (!run) throw new Error(`no successful CI run for PR #${pr} (${sha.slice(0, 8)}) yet`);
+  const dir = mkdtempSync(join(tmpdir(), `rl-pr${pr}-`));
+  execFileSync("gh", ["run", "download", String(run.databaseId), ...repo, "-n", name, "-D", dir]);
+  return { dir, sha };
+}
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json",
+  ".svg": "image/svg+xml", ".png": "image/png", ".zip": "application/zip", ".wasm": "application/wasm",
+  ".webmanifest": "application/manifest+json",
+};
+
+/** Minimal static server for a prerendered SvelteKit site. */
+export function staticServer(dir: string) {
+  const root = normalize(dir + sep);
+  return createServer((req, res) => {
+    const url = decodeURIComponent((req.url ?? "/").split("?")[0]);
+    let p = normalize(join(root, url));
+    if (!p.startsWith(root)) { res.writeHead(403).end(); return; }
+    if (existsSync(p) && statSync(p).isDirectory()) p = join(p, "index.html");
+    if (!existsSync(p) && existsSync(`${p}.html`)) p = `${p}.html`;
+    if (!existsSync(p) && /^\/mod\/(?:local(?:\/[^/]+)?|installed\/[^/]+|[^/]*\.[^/]+\/[^/]+\/[^/]+(?:\/[^/]+)?)\/?$/.test(url)) p = join(root, "fallback.html");
+    if (!existsSync(p)) { res.writeHead(404).end("not found"); return; }
+    res.writeHead(200, { "content-type": TYPES[extname(p)] ?? "application/octet-stream", "cache-control": "no-store" });
+    res.end(readFileSync(p));
+  });
+}
+
+function serveStatic(dir: string, port: number): Promise<number> {
+  const server = staticServer(dir);
+  return new Promise((resolve) => {
+    server.listen(port, "127.0.0.1");
+    process.on("SIGINT", () => { server.close(); resolve(0); });
+  });
+}
+
+/** Point the app at the public mod proxy (or VITE_RL_MOD_PROXY), or with --local-proxy at one the dev server starts. */
+export function setProxyEnv(a: Args, env: NodeJS.ProcessEnv) {
+  const given = ["proxy-port", "proxy-dir", "proxy-config"].find((k) => a.flags.has(k));
+  if (!a.flags.has("local-proxy")) {
+    if (given) throw new Error(`--${given} needs --local-proxy`);
+    delete env.RL_MOD_PROXY_LOCAL;
+    env.VITE_RL_MOD_PROXY ||= proxyContract.public_url;
+    return;
+  }
+  if (a.flags.has("build") || a.flags.has("pr")) throw new Error("--local-proxy runs with the dev server, not with --build or --pr");
+  const o = proxyOptions(a);
+  env.RL_MOD_PROXY_LOCAL = "1";
+  env.RL_MOD_PROXY_PORT = String(o.port);
+  if (o.dir) env.RL_MOD_PROXY_DIR = o.dir;
+  if (o.configFile) env.RL_MOD_PROXY_CONFIG = o.configFile;
+}
+
+register("web", {
+  summary: "start the web app with this tree's mods (--build: static site; --pr=<n>: a pull request's CI site, local); the app uses the public mod proxy, or with --local-proxy one the dev server runs",
+  usage: "rl web [--bundle=zip] [--build] [--base=/path] [--experimental] [--pr=<n> [--repo=owner/name]] [--local-proxy [--proxy-port=8787] [--proxy-dir=<dir>] [--proxy-config=<file>]]",
+  run: async (a, out) => {
+    let env = { ...process.env };
+    setProxyEnv(a, env);
+    const staticBuild = a.flags.has("build");
+    const modsRoot = join(ROOT, "mods-external");
+    const ndk = !!findNdk();
+    const found = staticBuild || a.flags.has("bundle") || a.flags.has("pr") ? [] : localBuildModDirs(ROOT);
+    if (found.length && !ndk) out("no Android NDK: local mods in ./mods-external are not built");
+    const localMods = ndk ? found : [];
+    const dirs = localMods.length ? [modsRoot] : [];
+    const pr = typeof a.flags.get("pr") === "string" ? String(a.flags.get("pr")) : "";
+    if (pr) {
+      if (!/^\d+$/.test(pr)) throw new Error("usage: rl web --pr=<number>");
+      const repo = typeof a.flags.get("repo") === "string" ? ["-R", String(a.flags.get("repo"))] : [];
+      out(`downloading the site CI built for PR #${pr}…`);
+      const { dir, sha } = prArtifact(pr, "site", repo);
+      const port = 20000 + (Number(pr) % 10000);
+      out(`PR #${pr} (${sha.slice(0, 8)}) at http://localhost:${port}/app/ — its own origin; Ctrl-C to stop`,
+        { ok: true, url: `http://localhost:${port}/app/`, sha });
+      try { return await serveStatic(dir, port); } finally { rmSync(dir, { recursive: true, force: true }); }
+    }
+    let zip = typeof a.flags.get("bundle") === "string" ? String(a.flags.get("bundle")) : "";
+    if (!zip) {
+      if (ndk) {
+        out("building the mods…");
+        zip = join(ROOT, (await build(ROOT, { coreOnly: staticBuild && !!env.VITE_RL_MOD_PROXY, experimental: a.flags.has("experimental"), log: a.json ? undefined : (s) => out(`  ${s}`) })).zip);
+      } else {
+        const sha = execFileSync("git", ["-C", ROOT, "rev-parse", "HEAD"]).toString().trim();
+        out(`no Android NDK: using the CI bundle of ${sha.slice(0, 8)}…`);
+        zip = ciBundle(sha);
+      }
+    }
+    if (staticBuild) {
+      const bundle = await readBundle(new Uint8Array(readFileSync(zip)), "local");
+      const mods = bundle.meta.mods.filter(({ manifest }) => !isCore(manifest.id));
+      // a marketplace site serves the platform only; without one the site carries this tree's own mods,
+      // never a local or changed one (its manifest must be the tracked mods/<id>/mod.json)
+      if (env.VITE_RL_MOD_PROXY && mods.length)
+        throw new Error("marketplace sites require a core-only bundle; build one with ./rl dev build --core-only");
+      const tracked = new Map(trackedBuildModDirs(ROOT).map((dir) => {
+        const manifest = validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir);
+        return [manifest.id, manifest] as const;
+      }));
+      const foreign = mods.filter(({ manifest }) => !isDeepStrictEqual(manifest, tracked.get(manifest.id)));
+      if (foreign.length)
+        throw new Error(`static sites carry only this tree's mods (mods/), not local or changed ones: ${foreign.map(({ manifest }) => manifest.id).join(", ")}`);
+    }
+    mkdirSync(join(WEB, "static/bundle"), { recursive: true });
+    copyFileSync(zip, join(WEB, "static/bundle/rotorlink.zip"));
+
+    if (typeof a.flags.get("base") === "string") env.RL_BASE = String(a.flags.get("base"));
+    if (typeof a.flags.get("source-pr") === "string") { env.VITE_RL_SOURCE = "preview"; env.VITE_RL_PR = String(a.flags.get("source-pr")); }
+    // vite's own entry through this Node (node_modules/.bin/vite is a shell script, vite.cmd on Windows)
+    const vite = [join(ROOT, "node_modules/vite/bin/vite.js")];
+    if (staticBuild) {
+      rmSync(join(WEB, "build"), { recursive: true, force: true });
+      execFileSync(process.execPath, [...vite, "build"], { cwd: WEB, env, stdio: a.json ? "ignore" : "inherit" });
+      out("static site in host/web/build", { ok: true, dir: "host/web/build" });
+      return 0;
+    }
+    env = devServerEnv(env);
+    out("starting http://localhost:5173/app/ (WebUSB works on localhost); Ctrl-C to stop");
+    if (localMods.length && !a.flags.has("bundle")) return await serveLocalMods(dirs, env, (s) => out(s), a.flags.has("experimental"));
+    const p = launchVite(env);
+    return await new Promise<number>((res) => {
+      p.once("error", (error) => { out(`dev server failed: ${error.message}`); res(1); });
+      p.once("exit", (code, signal) => res(code ?? (signal === "SIGINT" ? 0 : 1)));
+    });
+  },
+});

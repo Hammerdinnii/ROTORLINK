@@ -1,0 +1,98 @@
+# The platform (contract/, device/, mods/, host/): build and test on pushes to main and on pull
+# requests. The "bundle" artifact is what `./rl dev push --pr=<n>` and `./rl web` (without an NDK)
+# download; "site" is what `./rl web --pr=<n>` serves locally. Artifacts expire after 14 days.
+# The desktop Companion has its own workflow (build.yml).
+#
+# PR builds are versioned <version>-pr-<n>-<commit> (RL_VERSION_SUFFIX), the others, like local
+# builds, <version>-dev-<commit>, so the goggles, logs and app tell them from releases.
+name: CI
+run-name: "${{ github.event_name == 'pull_request' && format('CI · PR #{0} · {1}', github.event.pull_request.number, github.event.pull_request.title) || format('CI · {0} · {1}', github.ref_name, github.event_name) }}"
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Generated TypeScript matches the schema and generator
+        run: |
+          ./rl dev proto --ts-only
+          git diff --exit-code host/core/src/gen
+      # the PR's head commit: the checkout is a merge commit; other builds get dev-<commit> by default
+      - name: Version suffix of a pull request build
+        if: github.event_name == 'pull_request'
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: echo "RL_VERSION_SUFFIX=pr-${PR}-${SHA::7}" >> "$GITHUB_ENV"
+      - name: Typecheck (host)
+        run: pnpm typecheck
+      - name: Tests (rld state machine, install flow, planner, DUML)
+        run: ./rl dev test --native
+      - name: Build device code, including experimental mods (compile check)
+        run: ./rl dev build --experimental
+      # ROTORLINK has no mod marketplace: the published bundle carries its own mods
+      - name: Build the bundle
+        run: ./rl dev build --no-cache
+      - name: Committed generated contract headers are current
+        run: |
+          git diff --exit-code device/sdk/rl_contract.h ':(glob)mods/*/gen/**'
+          test -z "$(git status --porcelain -- ':(glob)mods/*/gen/**')"
+      - name: Check the web app (and its service worker, which has a tsconfig of its own)
+        working-directory: host/web
+        run: |
+          npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.json --fail-on-warnings
+          ../../node_modules/.bin/tsc -p src/service-worker/tsconfig.json
+      - name: Build the static site (served under /ROTORLINK/ like GitHub Pages)
+        run: ./rl web --build --base=/ROTORLINK --bundle="$(ls out/rotorlink-*.zip)"
+        env:
+          VITE_RL_SOURCE: ${{ github.event_name == 'pull_request' && 'preview' || 'official' }}
+          VITE_RL_PR: ${{ github.event.pull_request.number }}
+          VITE_RL_PR_TITLE: ${{ github.event.pull_request.title }}
+          VITE_RL_REPO: ${{ github.server_url }}/${{ github.repository }}
+      - name: The built site works offline (service worker precaches all of it, manifest and icons)
+        run: ./node_modules/.bin/tsx --test host/web/test/site.test.ts
+        env:
+          RL_SITE_TEST: "1"
+          RL_SITE_KIND: ${{ github.event_name == 'pull_request' && 'preview' || 'official' }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle
+          path: out/rotorlink-*.zip
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: site
+          path: host/web/build
+          retention-days: 14
+  # the same tests in host/dev/Dockerfile's container, the way Windows and macOS developers run
+  # them (./rl dev test): keeps that image and the copy-and-install script working
+  container-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Tests in the container
+        run: ./rl dev test --container

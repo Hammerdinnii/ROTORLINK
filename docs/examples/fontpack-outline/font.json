@@ -1,0 +1,27 @@
+{
+  "format": "opendj-font/1",
+  "id": "opendj-outline",
+  "name": "OPENDJ Outline (example)",
+  "kind": "color",
+  "cell": [
+    12,
+    20
+  ],
+  "baseline": 15,
+  "line_height": 22,
+  "spacing": 0,
+  "sheets": [
+    {
+      "file": "ascii.png",
+      "columns": 16,
+      "first": "U+0020",
+      "count": 96
+    }
+  ],
+  "glyphs": {
+    "U+00B0": "degree.png"
+  },
+  "author": "OPENDJ",
+  "license": "CC0-1.0",
+  "description": "Example colour pack: OPENDJ's stock font, outlined. A template for pack authors."
+}

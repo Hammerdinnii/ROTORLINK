@@ -1,0 +1,95 @@
+# rotorlink boot start. Fixed content: never generated. Installed inside every
+# version and, unchanged, at /vendor/rotorlink/boot.rc; init parses it at runtime
+# when `rld boot` planted the boot trigger in /cache/upgrade_test and the
+# trigger's command set `ctl.loadrc`.
+#
+# No `class`: `class_reset` must not kill these, and both are `disabled`, so
+# only the trigger below or an explicit `ctl.start` starts them.
+# Stop a session with `rld stop`, never `ctl.stop rotorlink` (that kills the
+# supervisor's process group and leaves the stock UI down until a restart).
+#
+# Both services run rld from a file labeled dji_services_exec, so init's
+# existing transition puts it in u:r:dji_services:s0 (the stock UI's domain).
+# A missing or mislabeled rld means init does not start the service: stock UI.
+
+on property:dji.rotorlink.boot=1
+    start rotorlink_boot
+
+# rld asks whether this rc is loaded (a host session that wants the USB mode, rld usb switch)
+on property:dji.rotorlink.ping=1
+    setprop dji.rotorlink.pong 1
+
+service rotorlink_boot /vendor/rotorlink/current/bin/rld boot
+    user root
+    group root system input
+    disabled
+    oneshot
+
+service rotorlink /vendor/rotorlink/current/bin/rld start
+    user root
+    group root system input
+    disabled
+    oneshot
+
+# the USB switch of a host session (rld usb switch): under init, because stopping adbd kills
+# everything in its cgroup, an ADB shell's children included
+service rotorlink_usbswitch /vendor/rotorlink/current/bin/rld usb enter
+    user root
+    group root
+    disabled
+    oneshot
+
+# rotorlink USB mode (rld usb.c, rl-usbd; `rld usb off` turns it off). Interfaces: control 0
+# at 0 (usually the web app), control 1 at 1 (usually the PC app), DJI's mass storage 2, bulk 3-7
+# and ADB 8 unchanged, video at 9. RNDIS is left out (the controller has 11 IN / 11 OUT
+# endpoints). One FunctionFS function per interface; rl-usbd holds their ep0 and init restarts
+# it. rld sets dji.rotorlink.usb after the boot gates (the BACK bypass included), waits for the
+# endpoints, then sets sys.usb.config the way DJI switches its own modes. The function names,
+# bcdDevice and mode name repeat the contract's usb.* values (an rc file cannot include them);
+# rl build checks that they match.
+on property:dji.rotorlink.usb=1
+    mkdir /sys/kernel/config/usb_gadget/g1/functions/ffs.rlc0
+    mkdir /sys/kernel/config/usb_gadget/g1/functions/ffs.rlc1
+    mkdir /sys/kernel/config/usb_gadget/g1/functions/ffs.rlv
+    mkdir /dev/usb-ffs/rlc0 0770 root root
+    mkdir /dev/usb-ffs/rlc1 0770 root root
+    mkdir /dev/usb-ffs/rlv 0770 root root
+    mount functionfs rlc0 /dev/usb-ffs/rlc0 no_disconnect=1
+    mount functionfs rlc1 /dev/usb-ffs/rlc1 no_disconnect=1
+    mount functionfs rlv /dev/usb-ffs/rlv no_disconnect=1
+    start rotorlink_usbd
+
+service rotorlink_usbd /vendor/rotorlink/current/bin/rl-usbd
+    user root
+    group root
+    disabled
+
+# DJI's none action removes f1-f8; this one the rest, so DJI's modes come back clean
+on property:sys.usb.config=none
+    rm /sys/kernel/config/usb_gadget/g1/configs/c.1/f9
+    rm /sys/kernel/config/usb_gadget/g1/configs/c.1/f10
+    rm /sys/kernel/config/usb_gadget/g1/os_desc/c.1
+    write /sys/kernel/config/usb_gadget/g1/os_desc/use 0
+    write /sys/kernel/config/usb_gadget/g1/bcdDevice 0x0504
+
+on property:sys.usb.config=rotorlink
+    start adbd
+    wait /dev/usb-ffs/adb/ep2 5
+    write /sys/kernel/config/usb_gadget/g1/configs/c.1/strings/0x409/configuration "rotorlink"
+    write /sys/kernel/config/usb_gadget/g1/bcdDevice 0x0540
+    write /sys/kernel/config/usb_gadget/g1/os_desc/use 1
+    write /sys/kernel/config/usb_gadget/g1/os_desc/b_vendor_code 0xcd
+    write /sys/kernel/config/usb_gadget/g1/os_desc/qw_sign MSFT100
+    symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.rlc0 /sys/kernel/config/usb_gadget/g1/configs/c.1/f1
+    symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.rlc1 /sys/kernel/config/usb_gadget/g1/configs/c.1/f2
+    symlink /sys/kernel/config/usb_gadget/g1/functions/mass_storage.0 /sys/kernel/config/usb_gadget/g1/configs/c.1/f3
+    symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk /sys/kernel/config/usb_gadget/g1/configs/c.1/f4
+    symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk4 /sys/kernel/config/usb_gadget/g1/configs/c.1/f5
+    symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk5 /sys/kernel/config/usb_gadget/g1/configs/c.1/f6
+    symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk6 /sys/kernel/config/usb_gadget/g1/configs/c.1/f7
+    symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk1 /sys/kernel/config/usb_gadget/g1/configs/c.1/f8
+    symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.adb /sys/kernel/config/usb_gadget/g1/configs/c.1/f9
+    symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.rlv /sys/kernel/config/usb_gadget/g1/configs/c.1/f10
+    symlink /sys/kernel/config/usb_gadget/g1/configs/c.1 /sys/kernel/config/usb_gadget/g1/os_desc/c.1
+    write /sys/kernel/config/usb_gadget/g1/UDC "f9100000.usb"
+    setprop sys.usb.state ${sys.usb.config}

@@ -1,0 +1,54 @@
+# Tag v* → GitHub release: one zip with the device bundle and the web app to run locally
+# (host/release). The Companion's apps are attached to the same release by build.yml.
+name: Release
+run-name: Release · ${{ github.ref_name }}
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+  id-token: write       # build provenance (below)
+  attestations: write
+# the plain package.json version (host/cli/src/build.ts buildVersion); unset gives -dev-<commit>
+env:
+  RL_VERSION_SUFFIX: none
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - name: Version matches the tag
+        run: test "v$(node -p 'require("./package.json").version')" = "${GITHUB_REF_NAME}"
+      - run: ./rl dev build --no-cache
+      # the zip's name and its bundle.json (what the app and the goggles read) carry the tag's version
+      - name: Bundle version matches the tag
+        run: |
+          want="${GITHUB_REF_NAME#v}"
+          zip="$(ls out/rotorlink-*.zip)"
+          got="$(unzip -p "$zip" bundle.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')"
+          if [ "$zip" != "out/rotorlink-$want.zip" ] || [ "$got" != "$want" ]; then
+            echo "::error::bundle $zip has version $got, the tag wants $want"; exit 1
+          fi
+      # the site embeds the plain device bundle; the release zip then adds the site, a local server and a README to it
+      - run: ./rl web --build --bundle="$(ls out/rotorlink-*.zip)" && node host/release/pack-release.mjs out/rotorlink-*.zip
+        env:
+          VITE_RL_REPO: ${{ github.server_url }}/${{ github.repository }}
+      # Build provenance: `gh attestation verify <file> -R <owner>/<repo>` checks a download.
+      # Private repositories need Enterprise Cloud for this step.
+      - name: Attest release provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: out/rotorlink-*.zip
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            out/rotorlink-*.zip
+          generate_release_notes: true

@@ -1,0 +1,220 @@
+# Builds the ROTORLINK Companion as a Windows program and a macOS (Apple Silicon)
+# app, checks each build by running it, and keeps them as downloads.
+#
+#  - every pull request / push that touches companion/: test, build, smoke test,
+#    upload "ROTORLINK-Setup-windows-x64" (the installer), "ROTORLINK-windows-x64"
+#    (the same program as a portable zip) and "ROTORLINK-macos-arm64" (Actions
+#    tab -> run -> Artifacts at the bottom);
+#  - a tag like v0.2.0: the same, then a GitHub Release with all three attached;
+#  - "Run workflow" on the Actions tab: build on demand.
+#
+# GitHub cannot build a Mac app on Windows or the other way round, so each is
+# built on its own machine. See companion/packaging/ for the recipe. The web app
+# (host/web, with this tree's bundle) is built once on Linux and goes into each app,
+# which serves it at http://127.0.0.1:<port>/ROTORLINK/.
+name: Build apps
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths: ["companion/**", "host/**", "device/**", "mods/**", "contract/**", "package.json", "pnpm-lock.yaml", "tools/**", "THIRD_PARTY.md", "LICENSE", "NOTICE", ".github/workflows/build.yml"]
+  pull_request:
+    paths: ["companion/**", "host/**", "device/**", "mods/**", "contract/**", "package.json", "pnpm-lock.yaml", "tools/**", "THIRD_PARTY.md", "LICENSE", "NOTICE", ".github/workflows/build.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: companion
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip pytest ruff
+      - run: ruff check . ../tools
+      - run: python -m pytest -q
+
+  web:
+    name: Web app
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RL_VERSION_SUFFIX: ${{ startsWith(github.ref, 'refs/tags/v') && 'none' || '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: ./rl dev build --no-cache
+      - run: ./rl web --build --base=/ROTORLINK --bundle="$(ls out/rotorlink-*.zip)"
+        env:
+          VITE_RL_REPO: ${{ github.server_url }}/${{ github.repository }}
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: companion-web
+          path: host/web/build
+          if-no-files-found: error
+          retention-days: 7
+
+  build:
+    name: Build ${{ matrix.label }}
+    needs: [test, web]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: windows-x64
+          - os: macos-15
+            label: macos-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: companion
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+
+      - name: Install build tools
+        run: python -m pip install --upgrade pip && python -m pip install -r packaging/requirements-build.txt
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: companion-web
+          path: companion/opendj/assets/web
+
+      - name: Fetch adb and FFmpeg
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python packaging/fetch_tools.py
+
+      - name: Build with PyInstaller
+        env:
+          OPENDJ_REQUIRE_TOOLS: "1"
+        run: |
+          set -o pipefail
+          python -m PyInstaller packaging/rotorlink.spec --noconfirm --distpath dist --workpath build 2>&1 | tee pyinstaller.log || {
+            echo "::error title=PyInstaller failed::$(tail -n 30 pyinstaller.log | sed -e 's/%/%25/g' | sed -e ':a;N;$!ba;s/\n/%0A/g')"
+            exit 1
+          }
+
+      - name: Smoke test the built app
+        run: python packaging/smoke_test.py dist
+
+      - name: Build the installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          $version = python -c "from opendj.version import __version__ as v; print(v)"
+          $numeric = python -c "import re; from opendj.version import __version__ as v; print('.'.join((re.findall(r'\d+', v) + ['0'] * 4)[:4]))"
+          & $iscc "/DAppVersion=$version" "/DAppVersionNumeric=$numeric" "/DAppSourceDir=$PWD\dist\ROTORLINK" "/DOutputDir=$PWD\installer" packaging\windows\rotorlink.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "Size: {0:N1} MB" -f ((Get-Item installer\ROTORLINK-Setup-windows-x64.exe).Length / 1MB)
+
+      - name: Smoke test the installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Install silently, run the same checks on the installed copy, uninstall, and
+          # make sure the uninstall really removed it.
+          $root = Join-Path $env:RUNNER_TEMP "rotorlink-install"
+          $dir = Join-Path $root "ROTORLINK"
+          $log = Join-Path $env:RUNNER_TEMP "rotorlink-setup.log"
+          $p = Start-Process -Wait -PassThru -FilePath installer\ROTORLINK-Setup-windows-x64.exe `
+                 -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$dir", "/LOG=$log"
+          if ($p.ExitCode -ne 0) { Get-Content $log -Tail 40; throw "setup exited with $($p.ExitCode)" }
+          foreach ($f in "ROTORLINK.exe", "rotorlink-cli.exe", "unins000.exe") {
+            if (-not (Test-Path (Join-Path $dir $f))) { throw "setup did not install $f" }
+          }
+          python packaging/smoke_test.py $root
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Start-Process -Wait -FilePath (Join-Path $dir "unins000.exe") -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+          # the uninstaller hands over to a copy of itself and returns at once: wait for that copy
+          for ($i = 0; $i -lt 90 -and (Test-Path (Join-Path $dir "ROTORLINK.exe")); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path (Join-Path $dir "ROTORLINK.exe")) { throw "uninstall left ROTORLINK.exe behind" }
+          "installer: install, smoke test and uninstall passed"
+
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: runner.os == 'Windows'
+        with:
+          name: ROTORLINK-Setup-windows-x64
+          path: companion/installer/ROTORLINK-Setup-windows-x64.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Copy-Item packaging/README-download.txt dist/ROTORLINK/README.txt
+          Compress-Archive -Path dist/ROTORLINK -DestinationPath ROTORLINK-${{ matrix.label }}.zip
+          "Size: {0:N1} MB" -f ((Get-Item ROTORLINK-${{ matrix.label }}.zip).Length / 1MB)
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          codesign --verify --deep --strict dist/ROTORLINK.app && echo "signature ok (ad-hoc)"
+          mkdir -p pkg/ROTORLINK
+          ditto dist/ROTORLINK.app pkg/ROTORLINK/ROTORLINK.app
+          cp packaging/README-download.txt pkg/ROTORLINK/README.txt
+          ditto -c -k --sequesterRsrc --keepParent pkg/ROTORLINK ROTORLINK-${{ matrix.label }}.zip
+          ls -lh ROTORLINK-${{ matrix.label }}.zip
+
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: ROTORLINK-${{ matrix.label }}
+          path: companion/ROTORLINK-${{ matrix.label }}.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          path: out
+          pattern: ROTORLINK-*
+          merge-multiple: true
+      - name: Archive source and third-party provenance (AGPL/GPL)
+        run: |
+          git archive --format=tar.gz --prefix=ROTORLINK-${GITHUB_REF_NAME}/ HEAD > out/ROTORLINK-source-${GITHUB_REF_NAME}.tar.gz
+          cp THIRD_PARTY.md LICENSE NOTICE out/
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: |
+            out/*.exe
+            out/*.zip
+            out/ROTORLINK-source-*.tar.gz
+            out/THIRD_PARTY.md
+            out/LICENSE
+            out/NOTICE
+          generate_release_notes: true

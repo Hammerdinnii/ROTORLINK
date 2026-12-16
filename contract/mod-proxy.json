@@ -1,0 +1,13 @@
+{
+  "$comment": "Mod proxy values: the public proxy the web app and the CLI use by default, limits consumed by host/proxy. ROTORLINK runs no public proxy: an empty public_url turns the marketplace off, and ROTORLINK's mods come in its own bundle. VITE_RL_MOD_PROXY (web), --mod-proxy and --url (CLI) still name one.",
+  "public_url": "",
+  "trusted_github_owner": "Hammerdinnii",
+  "$comment_maintainers": "Maintainers whose attestations count: a GitHub account name (its repositories' workflows, and what its repositories attest) or an email address (a personal Sigstore sign-in with any of its identity providers).",
+  "trusted_maintainers": [
+    "Hammerdinnii"
+  ],
+  "limits": {
+    "release_archives": 32,
+    "attestation_bundle_bytes": 1048576
+  }
+}

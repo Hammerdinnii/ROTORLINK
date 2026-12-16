@@ -1,0 +1,218 @@
+/* ROTORLINK — one sheet, tokens first. Headings and the wordmark are set in Saira (OFL; subset in
+   lib/fonts, listed in THIRD-PARTY-NOTICES), text in the system's own font: the site makes no
+   third-party requests. The look is an instrument panel: square corners, hairlines, small capitals
+   for labels. The logo's colours: its antennas' sky blue is the accent (actions, focus, progress),
+   as on the goggles, and the blue of its LINK the partner in gradients (--grad), over the navy of
+   its background; amber warns, vermilion means trouble, green means running. The dark scheme is
+   the goggles' palette itself. Every text/background pair below is WCAG AA (4.5:1) in both
+   schemes, white or --accent-ink on either end of --grad included.
+   lib/pwa.ts copies bg, warn and warn-soft (a test keeps them equal). */
+:root {
+  --bg: #eef1f6;
+  --surface: #ffffff;
+  --surface-2: #e2e7ef;
+  --ink: #0c141f;
+  --muted: #475364;
+  --line: #d3dae5;
+  --line-strong: #b2bdcd;
+  --accent: #0a679c;
+  --accent-2: #1a5fc4;
+  --accent-ink: #ffffff;
+  --accent-soft: #d6e6f0;
+  --accent-hover: #084f78;
+  --grad: linear-gradient(120deg, var(--accent) 0%, var(--accent-2) 100%);
+  --ok: #1a7a3a;
+  --ok-soft: #dcf5e3;
+  --warn: #8a5300;
+  --warn-soft: #fbf1de;
+  --bad: #b8360f;
+  --bad-soft: #fde9e2;
+  --shadow: 0 1px 2px rgb(6 24 52 / 0.06), 0 4px 14px rgb(6 24 52 / 0.06);
+  --shadow-lg: 0 2px 6px rgb(6 24 52 / 0.08), 0 20px 50px rgb(6 24 52 / 0.16);
+  --glow: 0 6px 22px rgb(10 103 156 / 0.32);
+  --hero-glow: rgb(10 103 156 / 0.16);
+  --hero-glow-2: rgb(26 95 196 / 0.12);
+  --grid: rgb(10 103 156 / 0.10);
+  --f-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --f-display: "Saira", var(--f-ui);
+  --f-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --r: 8px;
+  --r-sm: 6px;
+  --r-tag: 4px;
+  color-scheme: light;
+}
+/* one variable file: weight 300–700, width 100–125% (the wordmark is set at 125%) */
+@font-face {
+  font-family: "Saira"; src: url("./lib/fonts/saira.woff2") format("woff2");
+  font-weight: 300 700; font-stretch: 100% 125%; font-style: normal; font-display: swap;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    /* the goggles' own palette (device/lib/ui/draw.c): the logo's navy, sky-blue accent */
+    --bg: #0c1016;
+    --surface: #131921;
+    --surface-2: #1a222d;
+    --ink: #e2e6ec;
+    --muted: #919aa8;
+    --line: #222b39;
+    --line-strong: #353f4d;
+    --accent: #3ab6ff;
+    --accent-2: #3a8eff;
+    --accent-ink: #061523;
+    --accent-soft: #172b3a;
+    --accent-hover: #8fc6e6;
+    --grad: linear-gradient(120deg, var(--accent) 0%, var(--accent-2) 100%);
+    --ok: #86e08f;
+    --ok-soft: #14301f;
+    --warn: #f2b74f;
+    --warn-soft: #33270f;
+    --bad: #ff9470;
+    --bad-soft: #3a1f1c;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 4px 14px rgb(0 0 0 / 0.3);
+    --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.5), 0 20px 50px rgb(0 0 0 / 0.55);
+    --glow: 0 6px 24px rgb(58 182 255 / 0.30);
+    --hero-glow: rgb(58 182 255 / 0.20);
+    --hero-glow-2: rgb(58 142 255 / 0.14);
+    --grid: rgb(58 182 255 / 0.09);
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+/* the scrollbar's width is always reserved: pages of different height must not shift the header */
+html { scrollbar-gutter: stable; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.6 var(--f-ui); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+a { color: var(--accent); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+h1, h2, h3 { line-height: 1.15; margin: 0; text-wrap: balance; }
+h1, h2 { font-family: var(--f-display); font-stretch: 112%; letter-spacing: 0; }
+h1 { font-size: clamp(30px, 4.6vw, 50px); font-weight: 500; line-height: 1.08; }
+h2 { font-size: clamp(20px, 2.3vw, 25px); font-weight: 560; }
+h3 { font-size: 16px; font-weight: 650; letter-spacing: -0.005em; }
+p { margin: 0; }
+code, kbd, pre, .mono { font-family: var(--f-mono); font-size: 0.9em; }
+code { overflow-wrap: anywhere; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+::selection { background: var(--accent-soft); color: var(--ink); }
+
+.wrap {
+  max-width: 1120px; margin: 0 auto;
+  padding-left: max(20px, env(safe-area-inset-left, 0px));
+  padding-right: max(20px, env(safe-area-inset-right, 0px));
+}
+.stack { display: grid; gap: 16px; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.between { justify-content: space-between; }
+.muted { color: var(--muted); }
+.small { font-size: 13.5px; }
+/* a label in small capitals, as on an instrument: a square marker, then the words */
+.eyebrow { font: 600 12px/1.2 var(--f-display); font-stretch: 118%; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent);
+  display: inline-flex; align-items: center; gap: 10px; }
+.eyebrow::before { content: ""; width: 7px; height: 7px; background: currentColor; flex: none; }
+/* large headline words in the accent gradient (3:1 is enough for text this size; both ends pass 4.5:1 anyway) */
+.grad-text { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+@supports not (background-clip: text) { .grad-text { color: var(--accent); } }
+
+/* a page's title band (About, Mods, the app): eyebrow, title, one line */
+.page-head { border-bottom: 1px solid var(--line); background:
+  linear-gradient(90deg, var(--hero-glow), transparent 55%), var(--bg); }
+.page-head > .wrap { padding-block: 36px 30px; display: grid; gap: 10px; }
+.page-head p { color: var(--muted); max-width: 64ch; font-size: 16px; }
+
+.card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 22px;
+  display: grid; gap: 14px; align-content: start; min-width: 0;
+}
+.card.flat { box-shadow: none; }
+
+button, .btn {
+  font: 600 14.5px/1 var(--f-ui); border-radius: var(--r-sm); padding: 12px 18px; cursor: pointer;
+  border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); text-decoration: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s;
+}
+button:hover:not(:disabled), .btn:hover { border-color: var(--accent); color: var(--accent); }
+button:active:not(:disabled), .btn:active { box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.12); }
+button:disabled { opacity: 0.5; cursor: default; }
+button svg, .btn svg { flex: none; }
+.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.primary:hover:not(:disabled), .btn.primary:hover { color: var(--accent-ink); background: var(--accent-hover); border-color: var(--accent-hover); }
+.big { font-size: 16px; padding: 15px 24px; min-height: 52px; }
+.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
+.danger:hover:not(:disabled) { background: var(--bad-soft); color: var(--bad); border-color: var(--bad); }
+.ghost { background: none; border-color: transparent; color: var(--muted); }
+.ghost:hover:not(:disabled) { background: var(--accent-soft); border-color: transparent; color: var(--ink); }
+.link { background: none; border: none; padding: 0; min-height: 0; color: var(--accent); font-weight: 560; }
+.link:hover:not(:disabled) { color: var(--accent-hover); text-decoration: underline; }
+
+/* a status tag: small capitals in a square-cornered chip */
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: var(--r-tag); font-size: 11.5px; font-weight: 700;
+  letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.4; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.idle { background: var(--surface-2); color: var(--muted); }
+.pill.accent { background: var(--accent-soft); color: var(--accent); }
+
+/* a status dot; .live pulses (running) */
+.dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; flex: none; }
+.dot.live { animation: live 2s ease-out infinite; }
+@keyframes live { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 7px transparent; } }
+
+/* a note: a tinted panel with a bar in its colour on the left */
+.note { border-radius: var(--r-sm); padding: 14px 16px; font-size: 14.5px; display: grid; gap: 4px 12px; align-items: start; border: 1px solid transparent;
+  border-left-width: 3px; }
+/* with a leading icon: the icon in its own column */
+.note:has(> svg:first-child) { grid-template-columns: auto 1fr; }
+.note > svg:first-child { grid-row: span 4; margin-top: 2px; }
+.note:has(> svg:first-child) > :not(svg) { grid-column: 2; }
+.note.warn { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 25%, transparent); border-left-color: var(--warn); }
+.note.warn > svg { color: var(--warn); }
+.note.bad { background: var(--bad-soft); border-color: color-mix(in srgb, var(--bad) 25%, transparent); border-left-color: var(--bad); }
+.note.bad > svg { color: var(--bad); }
+.note.info { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 22%, transparent); border-left-color: var(--accent); }
+.note.info > svg { color: var(--accent); }
+.note.plain { background: var(--surface-2); border-left-color: var(--line-strong); }
+.note.plain > svg { color: var(--muted); }
+
+label.check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); margin-top: 2px; flex: none; }
+select, input[type="text"], input[type="password"], input[type="number"] {
+  font: inherit; padding: 9px 11px; border-radius: var(--r-sm); border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink);
+}
+select:focus-visible, input[type="text"]:focus-visible, input[type="password"]:focus-visible, input[type="number"]:focus-visible { border-color: var(--accent); }
+pre.log { background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 12px 14px; overflow: auto; max-height: 420px; margin: 0; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+details > summary { cursor: pointer; font-weight: 620; }
+input[type="range"] { accent-color: var(--accent); }
+input[type="file"] { font: inherit; font-size: 14px; color: var(--muted); max-width: 100%; }
+input[type="file"]::file-selector-button { font: 600 14px/1 var(--f-ui); padding: 10px 14px; margin-right: 10px; border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); cursor: pointer; }
+input[type="file"]::file-selector-button:hover { border-color: var(--accent); color: var(--accent); }
+
+/* a toggle switch: <label class="switch"><input type="checkbox" role="switch">…</label>; square, like a panel switch */
+.switch { display: inline-flex; align-items: center; gap: 12px; cursor: pointer; }
+.switch input { appearance: none; -webkit-appearance: none; width: 46px; height: 26px; border-radius: var(--r-sm); margin: 0; flex: none;
+  background: var(--line-strong); position: relative; cursor: pointer; transition: background-color 0.2s; }
+.switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: var(--r-tag);
+  background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 0.3); transition: transform 0.2s; }
+.switch input:checked { background: var(--accent); }
+.switch input:checked::after { transform: translateX(20px); }
+.switch input:disabled { opacity: 0.5; cursor: default; }
+
+/* phones and touch screens: every control is at least 44 px tall (the size of a fingertip),
+   inputs use 16 px text (smaller makes mobile browsers zoom in on focus) */
+@media (pointer: coarse), (max-width: 600px) {
+  button, .btn, select, input[type="text"], input[type="password"], input[type="number"] { min-height: 44px; }
+  select, input[type="text"], input[type="password"], input[type="number"] { font-size: 16px; }
+  .link { padding-block: 4px; min-width: 44px; min-height: 44px; }
+  details > summary { min-height: 44px; padding-block: 10px; }
+  label.check { min-height: 44px; padding-block: 10px; }
+  .switch { min-height: 44px; }
+  label:has(> input[type="radio"]) { min-height: 44px; display: inline-flex; align-items: center; gap: 6px; padding-inline-end: 8px; }
+  input[type="range"] { height: 44px; }
+  input[type="file"]::file-selector-button { min-height: 44px; padding-inline: 14px; }
+  .card { padding: 18px; }
+  .page-head > .wrap { padding-block: 26px 22px; }
+}
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

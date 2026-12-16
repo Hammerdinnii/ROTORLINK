@@ -1,0 +1,56 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+
+# Tooling
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# OPENDJ runtime
+*.log
+# `rotorlink dji-ui probe` output: DJI's own program files, never to be committed
+rotorlink-ui-probe*/
+rotorlink-ui-probe*.zip
+companion/opendj/logs/
+opendj-run/
+*.local
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Packaging (companion/packaging): downloaded tools and build output
+companion/packaging/tools/
+companion/pkg/
+companion/OPENDJ-*.zip
+
+# Platform (contract/, device/, mods/, host/): Node, NDK and web build output
+node_modules/
+mods-external/
+out/
+.cache/
+.svelte-kit/
+*.o
+*.so
+*.zip
+.env
+.env.*
+*.pem
+*.key
+host/web/static/bundle/
+host/web/build/
+host/web/.svelte-kit/
+/result
+rootfs/

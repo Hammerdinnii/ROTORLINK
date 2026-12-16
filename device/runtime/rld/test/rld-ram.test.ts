@@ -1,0 +1,260 @@
+// Host tests for rld: RAM tries, the directory tree and the hub. Fixtures in rld.fixture.ts.
+// Run: pnpm test (or tsx --test device/runtime/rld/test/rld-ram.test.ts)
+import assert from "node:assert/strict";
+import { chmodSync, existsSync, mkdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { FAKE_HUB, FAKE_LINK } from "./hostbuild.ts";
+import { makeRoot, withEnv, type Root, stage, rld, read, ctl, vendorRo, sleep, until, session, exited, remounts, describe, test } from "./rld.fixture.ts";
+
+const tmpfs = (r: Root) => existsSync(join(r.dir, "mounts/vendor/rotorlink.tmpfs"));
+
+describe("ram", () => {
+  test("--ram mounts the tmpfs itself; with the mount point present /vendor is never remounted", () => {
+    const r = makeRoot();
+    mkdirSync(join(r.dir, "vendor/rotorlink"));
+    const res = rld(r, "commit", stage(r), "--ram");
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(res.ram, true);
+    assert.ok(tmpfs(r), "tmpfs mounted");
+    assert.equal(remounts(r), "", "no remount happened");
+    assert.ok(!existsSync(join(r.dir, "vendor/rotorlink/boot.rc")), "a RAM install leaves no boot rc");
+    assert.equal(rld(r, "status").ram, true);
+  });
+
+  test("a fresh unit gets the empty mount point once, then /vendor is read-only again", () => {
+    const r = makeRoot();
+    assert.equal(rld(r, "commit", stage(r), "--ram").ok, true);
+    assert.equal(remounts(r), "/vendor rw\n/vendor ro\n");
+    assert.ok(vendorRo(r));
+    assert.equal(rld(r, "commit", stage(r, { version: "0.2.0" }), "--ram").ok, true);
+    assert.equal(remounts(r), "/vendor rw\n/vendor ro\n", "second RAM install: no remount");
+  });
+
+  test("a real install after a RAM try leaves the RAM install first", () => {
+    const r = makeRoot();
+    rld(r, "commit", stage(r, { version: "0.1.0" }), "--ram");
+    const res = rld(r, "commit", stage(r, { version: "0.2.0" }));
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(res.ram, false);
+    assert.equal(res.previous, null, "the RAM version is not a previous version on /vendor");
+    assert.ok(!tmpfs(r));
+    assert.match(readlinkSync(join(r.dir, "vendor/rotorlink/current")), /^v0\.2\.0-/);
+    assert.ok(vendorRo(r));
+  });
+
+  test("a real install short of space during a RAM try is refused; the try keeps running", () => {
+    const r = withEnv(makeRoot(), { RL_TEST_VENDOR_BYTES: String(4 * 1024 * 1024 + 300_000) }), pad = { binaries: { menu: Buffer.alloc(200_000) } };
+    assert.equal(rld(r, "commit", stage(r, { version: "0.1.0", ...pad })).ok, true);
+    const b = rld(r, "commit", stage(r, { version: "0.2.0" }), "--ram").dir;
+    const before = remounts(r);
+    const res = rld(r, "commit", stage(r, { version: "0.3.0", ...pad }));
+    assert.match(String(res.error), /end the RAM try first/);
+    assert.ok(tmpfs(r));
+    assert.equal(readlinkSync(join(r.dir, "vendor/rotorlink/current")), b);
+    assert.equal(remounts(r), before, "/vendor untouched");
+  });
+
+  test("leave-ram ends a RAM try at once, without touching /vendor; nothing to leave is fine", () => {
+    const r = makeRoot();
+    const a = rld(r, "commit", stage(r, { version: "0.1.0" })).dir;
+    rld(r, "commit", stage(r, { version: "0.2.0" }), "--ram");
+    assert.equal(rld(r, "arm").ok, false, "a RAM try can't arm");
+    const before = remounts(r);
+    const res = rld(r, "leave-ram");
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(res.ram, true);
+    assert.ok(!tmpfs(r));
+    assert.equal(readlinkSync(join(r.dir, "vendor/rotorlink/current")), a, "the install below is current again");
+    assert.equal((rld(r, "status") as unknown as { ram: boolean }).ram, false);
+    assert.equal(rld(r, "leave-ram").ram, false);
+    assert.equal(remounts(r), before, "/vendor never remounted");
+    assert.ok(vendorRo(r));
+  });
+
+  test("uninstall of a RAM try unmounts it and uninstalls the real install below", () => {
+    const r = makeRoot();
+    rld(r, "commit", stage(r, { version: "0.1.0" }));
+    rld(r, "commit", stage(r, { version: "0.2.0" }), "--ram");
+    assert.match(readlinkSync(join(r.dir, "vendor/rotorlink/current")), /^v0\.2\.0-/);
+    const res = rld(r, "uninstall");
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(res.ram, true);
+    assert.ok(!tmpfs(r));
+    assert.ok(!existsSync(join(r.dir, "vendor/rotorlink")));
+    assert.ok(vendorRo(r));
+  });
+
+  test("uninstall with nothing on /vendor does not remount it", () => {
+    const r = makeRoot();
+    rld(r, "commit", stage(r), "--ram");
+    const before = remounts(r);
+    rmSync(join(r.dir, "vendor/rotorlink"), { recursive: true });   // like a reboot without the mount point
+    rmSync(join(r.dir, "mounts/vendor/rotorlink.under"), { recursive: true });
+    mkdirSync(join(r.dir, "data/rotorlink/state"), { recursive: true });
+    assert.equal(rld(r, "uninstall").ok, true);
+    assert.equal(remounts(r), before);
+  });
+});
+
+describe("tree", () => {
+  const mode = (r: Root, p: string) => (statSync(join(r.dir, p)).mode & 0o7777).toString(8);
+
+  test("commit creates every data dir with the contract mode, also over dirs a umask-000 shell made", () => {
+    const r = makeRoot();
+    mkdirSync(join(r.dir, "data/rotorlink/log"), { recursive: true, mode: 0o777 });
+    chmodSync(join(r.dir, "data/rotorlink"), 0o777);
+    chmodSync(join(r.dir, "data/rotorlink/log"), 0o777);
+    assert.equal(rld(r, "commit", stage(r)).ok, true);
+    for (const d of ["", "/config", "/data", "/state", "/log", "/run", "/run/demo", "/data/demo", "/run/display"])
+      assert.equal(mode(r, `data/rotorlink${d}`), "771", d || "data_root");
+    const cur = readlinkSync(join(r.dir, "vendor/rotorlink/current"));
+    for (const d of ["vendor/rotorlink", `vendor/rotorlink/${cur}`, `vendor/rotorlink/${cur}/mods/demo`])
+      assert.equal(mode(r, d), "755", d);
+    assert.equal(rld(r, "status").tree, null);
+  });
+
+  test("a session start repairs a deleted dir; status reports problems without fixing them", async () => {
+    const r = makeRoot();
+    rld(r, "commit", stage(r));
+    rmSync(join(r.dir, "data/rotorlink/log"), { recursive: true });
+    chmodSync(join(r.dir, "data/rotorlink/config"), 0o777);
+    assert.match(String(rld(r, "status").tree), /log missing/);
+    assert.ok(!existsSync(join(r.dir, "data/rotorlink/log")), "status changes nothing");
+    const res = rld(r, "start", "--detach");
+    assert.equal(res.ok, true, JSON.stringify(res));
+    await until(() => existsSync(join(r.dir, "data/rotorlink/log")));
+    assert.equal(mode(r, "data/rotorlink/config"), "771");
+    rld(r, "stop");
+  });
+
+  test("a symlink where a dir belongs is refused, not followed", () => {
+    const r = makeRoot();
+    rld(r, "commit", stage(r));
+    rmSync(join(r.dir, "data/rotorlink/log"), { recursive: true });
+    mkdirSync(join(r.dir, "elsewhere"));
+    symlinkSync(join(r.dir, "elsewhere"), join(r.dir, "data/rotorlink/log"));
+    const res = rld(r, "start");
+    assert.equal(res.ok, false);
+    assert.match(String(res.error), /not a directory \(symlink\)/);
+    assert.equal(read(r, "ui.log"), "", "no session");
+  });
+
+  test("boot does not touch the tree when not armed", async () => {
+    const r = makeRoot();
+    rld(r, "commit", stage(r));
+    rmSync(join(r.dir, "data/rotorlink/log"), { recursive: true });
+    assert.equal(await exited(session(r, "boot")), 0);
+    assert.ok(!existsSync(join(r.dir, "data/rotorlink/log")));
+  });
+});
+
+describe("hub", () => {
+  const hubLog = (r: Root) => read(r, "hub.log").split("\n").filter(Boolean);
+  const hubStarts = (r: Root) => hubLog(r).filter((l) => l.startsWith("start"));
+  const pidOf = (line: string) => Number(line.match(/pid=(\d+)/)![1]);
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const rlLog = (r: Root) => read(r, "data/rotorlink/log/rotorlink.log");
+
+  test("starts with the session, after the UI, and stops with it", async () => {
+    const r = makeRoot();
+    assert.equal(rld(r, "commit", stage(r, { hub: FAKE_HUB })).ok, true);
+    assert.ok(existsSync(join(r.dir, "data/rotorlink/run/hub")), "its run dir comes from the index");
+    const c = session(r, "start");
+    await until(() => hubStarts(r).length === 1);
+    assert.match(read(r, "ui.log"), /^start /);
+    const log = rlLog(r);
+    assert.ok(log.indexOf("starting dji_glasses") < log.indexOf("hub started"), "the UI first");
+    const pid = pidOf(hubStarts(r)[0]);
+    assert.equal(rld(r, "stop").ok, true);
+    assert.equal(await exited(c), 0);
+    assert.ok(hubLog(r).includes(`stop pid=${pid}`), "SIGTERM, an orderly stop");
+    assert.ok(!alive(pid));
+    assert.match(rlLog(r), /hub stopped/);
+    assert.ok(!hubLog(r).some((l) => l.startsWith("stopper")), "no stopper without the IMU marker");
+  });
+
+  test("a hub that dies is restarted; the UI and the crash record are untouched", async () => {
+    const r = makeRoot();
+    rld(r, "commit", stage(r, { hub: FAKE_HUB }));
+    const c = session(r, "start");
+    try {
+      await until(() => hubStarts(r).length === 1);
+      process.kill(pidOf(hubStarts(r)[0]), "SIGKILL");
+      await until(() => hubStarts(r).length === 2);
+      assert.match(rlLog(r), /hub killed by signal 9 after \d+ ms; restarting in 100 ms/);
+      assert.equal(read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length, 1, "one UI start");
+      assert.equal(read(r, "data/rotorlink/state/last_crash"), "");
+    } finally {
+      rld(r, "stop");
+      await exited(c);
+    }
+  });
+
+  test("a hub that keeps crashing backs off and changes nothing for health or boot start", async () => {
+    const r = makeRoot();
+    assert.equal(rld(r, "commit", stage(r, { hub: FAKE_HUB })).ok, true);
+    assert.equal(rld(r, "arm").ok, true);
+    writeFileSync(join(r.dir, "hub.mode"), "crash");
+    const c = session(r, "boot");
+    try {
+      await until(() => read(r, "data/rotorlink/state/last_boot").includes("ok"));
+      assert.equal(read(r, "data/rotorlink/state/attempts").trim(), "0", "the boot counts as good");
+      await sleep(600);
+      const n = hubStarts(r).length;
+      assert.ok(n >= 3 && n <= 7, `${n} starts in ~2.5 s with 100, 200, 400, 800 ms between them`);
+      assert.match(rlLog(r), /restarting in 800 ms/);
+      assert.equal(read(r, "data/rotorlink/state/last_crash"), "");
+    } finally {
+      rld(r, "stop");
+      await exited(c);
+    }
+  });
+
+  test("a hub that ignores SIGTERM is killed, and a left IMU marker makes rld run its stopper", async () => {
+    const r = makeRoot();
+    rld(r, "commit", stage(r, { hub: FAKE_HUB }));
+    writeFileSync(join(r.dir, "hub.mode"), "stubborn");
+    r.env.RL_TEST_HUB_STOP_MS = "300";
+    const c = session(r, "start");
+    await until(() => hubStarts(r).length === 1);
+    await until(() => existsSync(join(r.dir, "data/rotorlink/run/hub/imu_on")));
+    const pid = pidOf(hubStarts(r)[0]);
+    assert.equal(rld(r, "stop").ok, true);
+    assert.equal(await exited(c), 0);
+    assert.ok(!alive(pid), "killed");
+    assert.match(rlLog(r), /hub did not stop in 300 ms, killed/);
+    assert.ok(hubLog(r).includes("stopper -Z"), "the stopper ran");
+    assert.ok(!existsSync(join(r.dir, "data/rotorlink/run/hub/imu_on")));
+    assert.match(ctl(r), /ctl\.start dji_glasses\n$/, "the stock UI is back");
+  });
+
+  test("the link starts with the session (with the version dir), is no menu app, and stops with it", async () => {
+    const r = makeRoot();
+    assert.equal(rld(r, "commit", stage(r, { hub: FAKE_HUB, link: FAKE_LINK })).ok, true);
+    const linkLog = () => read(r, "link.log").split("\n").filter(Boolean);
+    const c = session(r, "start");
+    await until(() => linkLog().length === 1 && hubStarts(r).length === 1);
+    const [start] = linkLog();
+    assert.match(start, /^start pid=\d+ dir=\/.*\/vendor\/rotorlink\/v[^/]+$/, "the resolved version dir");
+    const pid = pidOf(start);
+    process.kill(pid, "SIGKILL");
+    await until(() => linkLog().filter((l) => l.startsWith("start")).length === 2);
+    assert.match(rlLog(r), /link killed by signal 9 after \d+ ms; restarting in 100 ms/);
+    const pid2 = pidOf(linkLog().filter((l) => l.startsWith("start"))[1]);
+    assert.equal(rld(r, "stop").ok, true);
+    assert.equal(await exited(c), 0);
+    assert.ok(linkLog().includes(`stop pid=${pid2}`), "SIGTERM, an orderly stop");
+    assert.doesNotMatch(rlLog(r), /stopping rotorlink_link/, "not stopped as a menu app");
+    assert.match(rlLog(r), /link stopped/);
+  });
+
+  test("a version without the hub runs without one", async () => {
+    const r = makeRoot();
+    rld(r, "commit", stage(r));
+    const c = session(r, "start");
+    await until(() => (rld(r, "status") as unknown as { session: { info: string | null } }).session.info?.includes("healthy=1") ?? false);
+    rld(r, "stop");
+    await exited(c);
+    assert.doesNotMatch(rlLog(r), /hub/);
+  });
+});

@@ -1,0 +1,8 @@
+# Exact versions the Windows/macOS apps are built with (see opendj.spec and
+# .github/workflows/build.yml). Bump deliberately and re-run the build's
+# smoke test; these are the versions that last built and passed.
+PySide6==6.12.1
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10
+pyusb==1.3.1
+libusb-package==1.0.30.1

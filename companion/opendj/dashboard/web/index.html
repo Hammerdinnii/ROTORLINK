@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ROTORLINK — Companion dashboard</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo">◈</span> ROTORLINK <span class="sub">Companion · by Hammerdinnii</span></div>
+  <div id="conn" class="pill pill-muted">connecting…</div>
+</header>
+
+<main>
+  <section class="card device" id="deviceCard">
+    <div class="card-head"><h2>Goggles</h2><span id="deviceState" class="pill pill-muted">—</span></div>
+    <p id="deviceDetail" class="muted">Looking for DJI Goggles 3 or N3…</p>
+    <dl class="kv" id="deviceKv"></dl>
+  </section>
+
+  <section class="card" id="startupCard">
+    <div class="card-head"><h2>ROTORLINK on the goggles</h2><span id="bootState" class="pill pill-muted">—</span></div>
+    <p id="bootDetail" class="muted small">Connect the goggles to see the mods they run.</p>
+    <div class="actions startup-actions">
+      <button id="appBtn" class="primary" title="Install, update and remove mods in the ROTORLINK app, served by this PC">Open the ROTORLINK app</button>
+      <button id="sessionStartBtn">Start the mods</button>
+      <button id="sessionStopBtn" class="hidden">Stop the mods</button>
+      <label class="small muted">Start at power-on
+        <select id="bootMode" aria-label="Start at power-on">
+          <option value="on">on</option><option value="off">off</option><option value="never">never</option>
+        </select></label>
+    </div>
+    <p id="appNote" class="muted small hidden"></p>
+    <div class="startup-toggles">
+      <label class="toggle-row"><input type="checkbox" id="autoRearm" />
+        <span>Start the mods when the goggles connect to this PC</span></label>
+      <label class="toggle-row"><input type="checkbox" id="autoStream" />
+        <span>Also start the Sim Display stream on USB connect</span></label>
+    </div>
+  </section>
+
+  <section>
+    <div class="card-head row"><h2>Plugins</h2>
+      <span class="muted small">Each installs and removes on its own. Add your own: <code>rotorlink plugins new</code></span></div>
+    <div id="plugins" class="plugins"></div>
+  </section>
+
+  <section class="card" id="streamCard">
+    <div class="card-head"><h2>Stream</h2><span id="streamState"></span></div>
+    <p class="muted small">Bitrate and key-frame period change while Sim Display streams,
+      without a gap in the picture. Picture-in-picture shows a second source in a corner.</p>
+    <div class="stream-grid">
+      <label for="mbitRange">Bitrate</label>
+      <div class="range-row">
+        <input id="mbitRange" type="range" min="5" max="100" step="1" aria-label="Bitrate in Mbit/s" />
+        <span id="mbitValue" class="mono">—</span>
+      </div>
+      <label for="keyframeSelect">Key frame</label>
+      <div><select id="keyframeSelect" aria-label="Key-frame period"></select></div>
+      <span class="muted">Live</span>
+      <div id="streamStats" class="mono small muted">not streaming</div>
+      <span class="muted">PiP</span>
+      <div class="actions wrap">
+        <button id="pipToggle">Show PiP</button>
+        <select id="pipCorner" aria-label="PiP corner"></select>
+        <select id="pipSize" aria-label="PiP size"></select>
+      </div>
+    </div>
+    <div id="streamNote" class="small muted"></div>
+  </section>
+
+  <section class="card" id="menuCard">
+    <div class="card-head"><h2>On-goggles menu</h2><span id="menuState"></span></div>
+    <p id="menuHint" class="muted small">While Sim Display streams, double-press Back on the goggles
+      to open the menu on the right of the view. These buttons work it from here too.</p>
+    <div class="menu-wrap">
+      <div class="menu-controls">
+        <button id="menuToggle" class="primary">Open menu</button>
+        <div class="pad">
+          <span></span><button data-key="up" title="Up">▲</button><span></span>
+          <button data-key="left" title="Left">◀</button><button data-key="ok">OK</button>
+          <button data-key="right" title="Right">▶</button>
+          <span></span><button data-key="down" title="Down">▼</button><span></span>
+        </div>
+        <button data-key="back">Back</button>
+        <label class="small muted fontpick">Font
+          <select id="fontSelect" aria-label="Font pack"></select></label>
+        <div id="fontNote" class="small muted"></div>
+      </div>
+      <img id="menuImg" class="menu-img hidden" alt="The menu as the goggles show it" />
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Activity</h2>
+      <div id="progressWrap" class="progress hidden">
+        <div id="progressBar" class="bar"></div><span id="progressMsg" class="small"></span>
+      </div>
+    </div>
+    <div id="log" class="log" aria-live="polite"></div>
+  </section>
+</main>
+
+<footer class="foot muted small">
+  ROTORLINK by Hammerdinnii — free software (AGPL-3.0). It talks only to your goggles and this page on localhost.
+  Built on Shramko Goggles Link / natartos / Eyepiece — see NOTICE.
+</footer>
+<script src="app.js"></script>
+</body>
+</html>

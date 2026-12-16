@@ -1,0 +1,140 @@
+ROTORLINK — mod platform and desktop Companion for DJI Goggles 3
+Copyright (C) 2026 Hammerdinnii and ROTORLINK contributors
+
+Licensed under the GNU Affero General Public License v3.0 or later
+(AGPL-3.0-or-later). See the LICENSE file for the full text.
+
+ROTORLINK is NOT made, endorsed, sponsored, or supported by DJI or SZ DJI
+Technology Co., Ltd. "DJI", "Goggles", "Goggles 3", "Goggles N3", and related
+marks belong to their respective owners and are used here only to describe
+hardware compatibility (nominative use).
+
+================================================================================
+THE PLATFORM
+================================================================================
+
+ROTORLINK's on-goggles runtime (device/), mods (mods/), contract (contract/),
+host core, CLI and web app (host/) are a modified version of the work whose
+NOTICE follows, version 0.5.0, taken on 2026-12-15. ROTORLINK renamed it and
+has modified it since that date.
+
+Its NOTICE follows unchanged, as its license and toolya's additional terms
+require:
+
+--------------------------------------------------------------------------------
+tinkerglass — mod platform for DJI Goggles 3
+Copyright (c) 2026 Zuim
+
+tinkerglass is based on two AGPL-3.0 projects by grom-labs and keeps their notices:
+
+-------------------------------------------------------------------------------
+toolya — https://toolya.dev
+Copyright (c) 2026 grom-labs
+
+Additional terms under section 7(b) of the GNU Affero General Public License v3
+(they apply to toolya and to every work based on it):
+
+  You must preserve the attribution "toolya — https://toolya.dev" and this NOTICE file
+  in all copies and modified versions you distribute or make available over a network,
+  and in the Appropriate Legal Notices of the program (the `--version` output of the CLI
+  and the "about"/footer area of the web interface), if it displays them.
+-------------------------------------------------------------------------------
+natartos
+Copyright (c) 2026 grom-labs
+
+Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
+-------------------------------------------------------------------------------
+
+Licensed under the GNU Affero General Public License v3.0 or later. See LICENSE.
+
+Not affiliated with, authorized, or endorsed by DJI. DJI, Goggles 3, and related
+product names are trademarks of SZ DJI Technology Co., Ltd.
+
+--------------------------------------------------------------------------------
+
+The libraries and fonts the platform ships are listed with their licenses in
+THIRD-PARTY-NOTICES.
+
+================================================================================
+THE DESKTOP COMPANION (companion/)
+================================================================================
+
+The Python Companion predates the platform above and keeps its own credits.
+Because it incorporates and modifies AGPL-3.0 and GPL-3.0 software, the
+combined work is distributed under AGPL-3.0-or-later. Since 0.5 it installs
+nothing on the goggles itself: it serves the platform's web app and talks to
+its rld. Its PC Display client (companion/opendj/media/pcdisplay.py) speaks the
+protocol of the platform's pcdisplay mod (mods/pcdisplay/eyepiece-rpc.proto, from
+the platform's upstream above and its PC app, eyepiece-pc; AGPL-3.0-or-later).
+
+- Shramko Goggles Link — Copyright (c) 2026 Andrii Shramko — AGPL-3.0-or-later
+  https://github.com/AndriiShramko/shramko-goggles-link
+  Role: the primary basis for ROTORLINK's PC Companion. The DUML service-mode
+  "enable ADB" plan, the DJI Goggles 3 device profile/gate, the SELinux state
+  reader and firmware table, the Eyepiece (EP) wire protocol, the streamer and
+  the goggles-tuned H.264 encoder settings are ported from or grounded in this
+  project. ROTORLINK 0.4 also took its SHA-256 verified /vendor deployment
+  sequence for its own on-goggles runtime (goggles/); 0.5 removed both.
+
+- OpenDJI — Copyright (c) 2026 LAP87 — MIT
+  https://github.com/LAP87/OpenDJI
+  Role: the Sparrow2 radio facts in companion/opendj/device/sparrow2.py (USB
+  stages, Band 4 range, the TXDFE receive-only ranges). ROTORLINK 0.4's
+  on-goggles runtime (goggles/, removed in 0.5) incorporated and adapted its
+  SDR hook, Band 4 bring-up, FM discriminator, FM-CVBS demodulator and OMX
+  tunnel parameters; the MIT notice is in THIRD_PARTY.md.
+
+- toolya — Copyright (c) grom-labs — AGPL-3.0
+  https://github.com/grom-labs/toolya
+  Role: documentation of the DJI Goggles 3 DUML "enable ADB" plan. The DUML CRC
+  polynomials and the enable packet are grounded in this work (via Shramko).
+
+- dji-goggles3-pc-display — Copyright (c) suhocki — MIT
+  https://github.com/suhocki/dji-goggles3-pc-display
+  Role: reference for the H.264 encoder settings the goggles' decoder accepts.
+
+REFERENCE / RESEARCH ONLY (no code or binaries bundled; consulted for protocol/specs):
+
+- natartos & Eyepiece (natartos PR #5) — Copyright (c) grom-labs / zuim — AGPL-3.0
+  https://github.com/grom-labs/natartos
+  Role: the EP wire protocol (companion/opendj/media/ep_protocol.py, now used
+  by the Companion's self-test only) and, for ROTORLINK 0.4's runtime (removed
+  in 0.5), the fb_shared overlay ABI. The 0.5 platform is based on natartos
+  through its upstream (above).
+
+- OpenG3 — Copyright (c) LeZed97 — AGPL-3.0
+  https://github.com/LeZed97/OpenG3
+  Role: community DJI Goggles 3 architecture reference.
+
+- fuck-visor — Copyright (c) mojavemesa-lgtm — MIT / GPL-3.0-or-later
+  https://github.com/mojavemesa-lgtm/fuck-visor
+  Role: community DJI Goggles 3/N3 hardware & safety reference.
+
+- goggles-bridge — Copyright (c) Ammaar-Alam — GPL-3.0
+  https://github.com/Ammaar-Alam/goggles-bridge
+  Role: reference for the PC screen-capture/encode front end (DJI Virtual Flight
+  path for older goggles). Referenced, not bundled.
+
+- dji-goggles3-display-unit — Copyright (c) ggurov
+  https://github.com/ggurov/dji-goggles3-display-unit
+  Role: reference for DUML/DUSS protocol depth, firmware container/slot layout,
+  and modem/live-view research (feeds ROTORLINK's research-track docs only).
+
+- third-eye — Copyright (c) wllm-rbnt
+  https://github.com/wllm-rbnt/third-eye
+  Role: reference for native, high-bitrate USB video-feed extraction patterns
+  (feeds the Native Video research-track docs only).
+
+- dji_protocol — Copyright (c) samuelsadok
+  https://github.com/samuelsadok/dji_protocol
+  Role: documentation of DJI protocols only.
+
+================================================================================
+SEPARATE PROGRAMS (NOT LINKED — MERE AGGREGATION)
+================================================================================
+
+- FFmpeg is invoked as a separate executable for screen capture and hardware
+  H.264 encoding. It is not linked into ROTORLINK.
+- Android platform-tools (adb) is invoked as a separate executable.
+
+Pinned upstream commits and full third-party details are in THIRD_PARTY.md.

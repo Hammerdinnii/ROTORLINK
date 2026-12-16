@@ -1,0 +1,2 @@
+# The ROTORLINK web app build that CI (or ./rl web --build --base=/ROTORLINK) copies in for packaging
+/opendj/assets/web/

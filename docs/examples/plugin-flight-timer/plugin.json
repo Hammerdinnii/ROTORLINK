@@ -1,0 +1,12 @@
+{
+  "id": "flight_timer",
+  "name": "Flight timer",
+  "summary": "A flight timer in the goggles' menu and OSD (example plugin).",
+  "version": "0.1.0",
+  "author": "ROTORLINK",
+  "api": 1,
+  "entry": "plugin:FlightTimerPlugin",
+  "maturity": "prototype",
+  "pc_only": true,
+  "order": 200
+}

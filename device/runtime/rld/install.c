@@ -1,0 +1,702 @@
+/*
+ * Install transaction. The host uploads an extracted version to the stage dir:
+ *
+ *   <stage>/index          the index of the new version (see index.h)
+ *   <stage>/files/<path>   every file the index lists
+ *
+ * commit verifies every hash before touching /vendor, writes the new version
+ * next to the running one, labels it, swaps `current` atomically and puts
+ * /vendor back to read-only. An interruption before the swap leaves the old
+ * version in place. The previous version stays until `finalize` (after the
+ * new one reported healthy) or `rollback`.
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <ftw.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "rld.h"
+#include "boot.h"
+
+/* RAM installs (--ram) write into a tmpfs that rld mounts over the vendor
+ * root: no init rc, gone after a reboot. g_ram is set while the vendor root is
+ * that tmpfs; then "vendor rw/ro" are no-ops. */
+static int g_ram;
+
+static int vendor_rw(void) { return g_ram ? 0 : plat_remount(RL_PATH_VENDOR_MOUNT, 1); }
+
+/* Put /vendor back to read-only and verify it. */
+static int vendor_ro_real(void) {
+    sync();
+    int r = plat_remount(RL_PATH_VENDOR_MOUNT, 0);
+    if (r < 0 || plat_is_ro(RL_PATH_VENDOR_MOUNT) != 1) {
+        rlc_log('E', "rld", "/vendor is NOT read-only");
+        return -1;
+    }
+    return 0;
+}
+
+/* Always called on the way out of a /vendor write. */
+static int vendor_ro(void) { return g_ram ? 0 : vendor_ro_real(); }
+
+/* A directory on /vendor (or in the RAM root), mode and label from the contract. */
+static int vendor_dir(const char *real, mode_t mode, const char *label) {
+    char why[300];
+    int r = tree_dir(real, mode, label, 1, 0, why, sizeof why);
+    if (r != 0) rlc_log('E', "rld", "%s", why);
+    return r == 0 ? 0 : -1;
+}
+
+/* mkdir -p for the parents of `rel` inside `base`. */
+static int make_parents(const char *base, const char *rel) {
+    char tmp[RLC_PATH_MAX];
+    snprintf(tmp, sizeof tmp, "%s", rel);
+    for (char *s = tmp; (s = strchr(s, '/')); s++) {
+        *s = 0;
+        char d[RLC_PATH_MAX];
+        snprintf(d, sizeof d, "%s/%s", base, tmp);
+        if (!rlc_is_dir(d) && vendor_dir(d, RL_TREE_VENDOR_MODE, RL_TREE_VENDOR_LABEL) < 0) return -1;
+        *s = '/';
+    }
+    return 0;
+}
+
+static void vendor_root(char *out, size_t n) { rlc_path(out, n, RL_PATH_VENDOR_ROOT); }
+
+static long long vendor_free(void) { return plat_free_bytes(RL_PATH_VENDOR_MOUNT); }
+
+/* The install receipt, state/install_id: "<ram|vendor> <id> <dir> <previous|->" for the latest
+ * commit. Settle and revert need its ID and dir, so a stale installer acts on nothing. */
+static int discard_receipt(void) {
+    char p[RLC_PATH_MAX], parent[RLC_PATH_MAX];
+    PJ(p, RL_PATH_STATE, RL_FILE_INSTALL_ID);
+    if (unlink(p) < 0) return errno == ENOENT ? 0 : -1;
+    P(parent, RL_PATH_STATE);
+    return rlc_fsync_dir(parent);
+}
+
+/* 0 ok; 1 written, but its directory not synced. */
+static int save_receipt(const char *id, const char *dir, const char *previous) {
+    char p[RLC_PATH_MAX], parent[RLC_PATH_MAX], line[256];
+    PJ(p, RL_PATH_STATE, RL_FILE_INSTALL_ID);
+    P(parent, RL_PATH_STATE);
+    snprintf(line, sizeof line, "%s %s %s %s\n", g_ram ? "ram" : "vendor", id, dir, previous[0] ? previous : "-");
+    if (rlc_write_str(p, line) < 0) return -1;
+    return rlc_fsync_dir(parent) < 0 ? 1 : 0;
+}
+
+static int new_install_id(char id[33], const char *dir, const char *previous) {
+    unsigned char bytes[16];
+    if (getentropy(bytes, sizeof bytes) < 0) return -1;
+    for (size_t i = 0; i < sizeof bytes; i++) snprintf(id + 2 * i, 3, "%02x", bytes[i]);
+    char p[RLC_PATH_MAX], why[300];
+    const char *dirs[] = { RL_PATH_DATA_ROOT, RL_PATH_STATE };
+    for (size_t i = 0; i < sizeof dirs / sizeof dirs[0]; i++) {
+        rlc_path(p, sizeof p, dirs[i]);
+        if (tree_dir(p, RL_TREE_DATA_MODE, RL_TREE_DATA_LABEL, 1, 0, why, sizeof why) < 0) return -1;
+    }
+    /* test builds with a second receipt slot left it behind; nothing reads it any more */
+    PJ(p, RL_PATH_STATE, "install_id.next");
+    unlink(p);
+    return save_receipt(id, dir, previous);
+}
+
+/* 1 if the receipt is for `dir` (and `id`, if given) in this target; `previous` gets its
+ * rollback target ("" when settled). */
+static int read_receipt(const char *dir, const char *id, char previous[96]) {
+    char p[RLC_PATH_MAX], line[256], mode[7], token[33], installed[96], prev[96], extra;
+    PJ(p, RL_PATH_STATE, RL_FILE_INSTALL_ID);
+    if (rlc_read(p, line, sizeof line) <= 0 || sscanf(line, "%6s %32[0-9a-f] %95s %95s %c", mode, token, installed, prev, &extra) != 4 ||
+        strlen(token) != 32 || strcmp(mode, g_ram ? "ram" : "vendor") || strcmp(installed, dir) || (id && strcmp(id, token))) return 0;
+    if (!strcmp(prev, "-")) prev[0] = 0;
+    else if (prev[0] != 'v' || !rlc_valid_token(prev, 95)) return 0;
+    if (previous) strcpy(previous, prev);
+    return 1;
+}
+
+int rld_lock_vendor(int flags) {
+    char vm[RLC_PATH_MAX];
+    rlc_path(vm, sizeof vm, RL_PATH_VENDOR_MOUNT);
+    int fd = open(vm, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    while (flock(fd, flags) < 0)
+        if (errno != EINTR) { close(fd); return -1; }
+    return fd;
+}
+
+static int lock_vendor(void) {
+    if (rld_lock_vendor(LOCK_EX) < 0) return -1;
+    return signal(SIGIO, SIG_IGN) == SIG_ERR ? -1 : 0;
+}
+
+/* Every path we change is built on the vendor root, so it must be a directory, not a symlink;
+ * under the vendor lock nothing else can rebind it. 0 ok, 1 absent, -1 otherwise. */
+static int check_root(void) {
+    char root[RLC_PATH_MAX];
+    struct stat st;
+    vendor_root(root, sizeof root);
+    if (lstat(root, &st) < 0) return errno == ENOENT ? 1 : -1;
+    if (S_ISDIR(st.st_mode)) return 0;
+    rlc_log('E', "rld", "%s is not a directory%s", RL_PATH_VENDOR_ROOT, S_ISLNK(st.st_mode) ? " (symlink)" : "");
+    return -1;
+}
+
+/* Start a RAM install: mount a tmpfs over the vendor root. The mount point
+ * must exist on /vendor; creating it (once, empty) is the only /vendor write
+ * a RAM install can cause. */
+static int enter_ram(char *err, size_t n) {
+    char root[RLC_PATH_MAX];
+    vendor_root(root, sizeof root);
+    int r = check_root();
+    if (r < 0) { snprintf(err, n, "%s is not a directory", RL_PATH_VENDOR_ROOT); return -1; }
+    if (plat_is_tmpfs(root)) return 0;
+    char current[96], previous[96];
+    if (rld_current_dir(current, sizeof current) < 0) { snprintf(err, n, "cannot read current"); return -1; }
+    if (current[0] && read_receipt(current, NULL, previous) && previous[0]) {
+        snprintf(err, n, "finish or revert the pending real update before starting a RAM try");
+        return -1;
+    }
+    if (r > 0) {
+        rlc_log('I', "rld", "creating the empty mount point %s (one time)", RL_PATH_VENDOR_ROOT);
+        if (plat_remount(RL_PATH_VENDOR_MOUNT, 1) < 0) {
+            vendor_ro_real();
+            snprintf(err, n, "cannot remount /vendor read-write");
+            return -1;
+        }
+        int r = vendor_dir(root, RL_TREE_VENDOR_MODE, RL_TREE_VENDOR_LABEL);
+        if (vendor_ro_real() < 0) { snprintf(err, n, "/vendor is NOT read-only"); return -1; }
+        if (r < 0) { snprintf(err, n, "cannot create %s", RL_PATH_VENDOR_ROOT); return -1; }
+    }
+    if (plat_mount_tmpfs(root, RL_LIMIT_RAM_BYTES) < 0) { snprintf(err, n, "cannot mount a tmpfs on %s", RL_PATH_VENDOR_ROOT); return -1; }
+    if (vendor_dir(root, RL_TREE_VENDOR_MODE, RL_TREE_VENDOR_LABEL) < 0) {
+        plat_umount(root);
+        snprintf(err, n, "cannot label the RAM root");
+        return -1;
+    }
+    rlc_log('I', "rld", "RAM install area mounted on %s", RL_PATH_VENDOR_ROOT);
+    return 0;
+}
+
+/* End a RAM install (before a real install or an uninstall): stop its
+ * session, stock UI back, unmount. What is on /vendor below shows again. */
+static int leave_ram(char *err, size_t n) {
+    char root[RLC_PATH_MAX];
+    vendor_root(root, sizeof root);
+    if (check_root() < 0) { snprintf(err, n, "%s is not a directory", RL_PATH_VENDOR_ROOT); return -1; }
+    if (!plat_is_tmpfs(root)) return 0;
+    if (rld_stop_to_stock() < 0) { snprintf(err, n, "the RAM session did not stop"); return -1; }
+    if (plat_umount(root) < 0) { snprintf(err, n, "cannot unmount the RAM install"); return -1; }
+    rlc_log('I', "rld", "RAM install removed");
+    /* the directory below is another one */
+    if (check_root() < 0) { snprintf(err, n, "%s is not a directory", RL_PATH_VENDOR_ROOT); return -1; }
+    return 0;
+}
+
+/* End a RAM try now, as a restart would: its session stops, the stock UI comes
+ * back and the version on /vendor (if any) is current again. */
+int cmd_leave_ram(void) {
+    char err[200];
+    if (lock_vendor() < 0) return rld_fail("cannot lock /vendor: %s", strerror(errno));
+    int was = rld_is_ram();
+    if (leave_ram(err, sizeof err) < 0) return rld_fail("%s", err);
+    g_ram = 0;
+    printf("{\"ok\":true,\"ram\":%s}\n", was ? "true" : "false");
+    return 0;
+}
+
+int rld_is_ram(void) {
+    char root[RLC_PATH_MAX];
+    vendor_root(root, sizeof root);
+    return plat_is_tmpfs(root);
+}
+
+static int verify_stage(const idx_t *x, const char *stage, long long *total, char *err, int errlen) {
+    *total = 0;
+    for (int i = 0; i < x->nfiles; i++) {
+        char p[RLC_PATH_MAX], hex[65];
+        long long size;
+        snprintf(p, sizeof p, "%s/files/%s", stage, x->files[i].path);
+        if (rlc_sha256_file(p, hex, &size) < 0) {
+            snprintf(err, (size_t)errlen, "staged file missing: %s", x->files[i].path);
+            return -1;
+        }
+        if (size != x->files[i].size || strcmp(hex, x->files[i].sha)) {
+            snprintf(err, (size_t)errlen, "hash mismatch: %s", x->files[i].path);
+            return -1;
+        }
+        *total += size;
+    }
+    return 0;
+}
+
+static int write_version(const idx_t *x, const char *stage, const char *dst, const char *index_src) {
+    if (vendor_dir(dst, RL_TREE_VENDOR_MODE, RL_TREE_VENDOR_LABEL) < 0) return -1;
+    for (int i = 0; i < x->nfiles; i++) {
+        const idx_file *f = &x->files[i];
+        char src[RLC_PATH_MAX], out[RLC_PATH_MAX];
+        snprintf(src, sizeof src, "%s/files/%s", stage, f->path);
+        snprintf(out, sizeof out, "%s/%s", dst, f->path);
+        if (make_parents(dst, f->path) < 0) return -1;
+        if (rlc_copy_file(src, out, f->mode) < 0) {
+            rlc_log('E', "rld", "copy %s: %s", f->path, strerror(errno));
+            return -1;
+        }
+        if (plat_set_label(out, idx_label_context(f->label)) < 0) return -1;
+    }
+    char out[RLC_PATH_MAX];
+    snprintf(out, sizeof out, "%s/%s", dst, RL_FILE_INDEX);
+    if (rlc_copy_file(index_src, out, 0644) < 0 || plat_set_label(out, RL_LABEL_FILE) < 0) return -1;
+    return rlc_fsync_dir(dst);
+}
+
+static int prepare_rc(const char *src) {
+    char rc[RLC_PATH_MAX], tmp[RLC_PATH_MAX];
+    rlc_path(rc, sizeof rc, RL_PATH_BOOT_RC);
+    struct stat st;
+    if (lstat(rc, &st) == 0) { if (!S_ISREG(st.st_mode)) return -1; }
+    else if (errno != ENOENT) return -1;
+    if (!src) return 0;
+    char want[4096], have[4096];
+    long wl = rlc_read(src, want, sizeof want);
+    if (wl <= 0) return -1;
+    if (rlc_read(rc, have, sizeof have) == wl && !memcmp(want, have, (size_t)wl)) return 0;
+    snprintf(tmp, sizeof tmp, "%s.new", rc);
+    unlink(tmp);
+    if (rlc_copy_file(src, tmp, 0644) < 0 || plat_set_label(tmp, RL_LABEL_FILE) < 0) { unlink(tmp); return -1; }
+    return 1;
+}
+
+static int remove_rc(void) {
+    char rc[RLC_PATH_MAX], root[RLC_PATH_MAX];
+    rlc_path(rc, sizeof rc, RL_PATH_BOOT_RC);
+    if (!rlc_exists(rc)) return 0;
+    if (unlink(rc) < 0) return -1;
+    rlc_path(root, sizeof root, RL_PATH_VENDOR_ROOT);
+    rlc_fsync_dir(root);
+    rlc_log('I', "rld", "removed %s", RL_PATH_BOOT_RC);
+    return 0;
+}
+
+/* -1 not swapped; 1 swapped, but the directory could not be synced. */
+static int swap_current(const char *dirname) {
+    char root[RLC_PATH_MAX], tmp[RLC_PATH_MAX], cur[RLC_PATH_MAX];
+    rlc_path(root, sizeof root, RL_PATH_VENDOR_ROOT);
+    snprintf(tmp, sizeof tmp, "%s/.current.new", root);
+    rlc_path(cur, sizeof cur, RL_PATH_CURRENT);
+    if (!dirname[0]) {
+        if (unlink(cur) < 0) return -1;
+    } else {
+        unlink(tmp);
+        if (symlink(dirname, tmp) < 0) return -1;
+        if (rename(tmp, cur) < 0) { unlink(tmp); return -1; }
+    }
+    if (rlc_fsync_dir(root) == 0) return 0;
+    rlc_log('E', "rld", "cannot sync %s: %s", root, strerror(errno));
+    return 1;
+}
+
+/* A Linux write lease is refused while *any* other open file description exists,
+ * including one held only by an executable or mmap. No PID list or /proc access needed. */
+static int busy_file(const char *path, const struct stat *st, int type, struct FTW *walk) {
+    (void)walk;
+    if (type == FTW_D) return 0;
+    if (type != FTW_F || !S_ISREG(st->st_mode)) return 1;
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return 1;
+    int busy = fcntl(fd, F_SETLEASE, F_WRLCK) < 0;
+    close(fd);
+    return busy;
+}
+
+static int busy(const char *path) { return nftw(path, busy_file, 16, FTW_PHYS) != 0; }
+
+/* a commit's unpublished copy */
+#define BUILD ".build-"
+
+/* Names of trees no published version uses: an aborted commit's copy, and what earlier builds
+ * withdrew (`.tmp-<dir>`, `.retired-<boot id>-<n>-<dir>`). Deleted once idle, like a version. */
+static int leftover(const char *s) {
+    return !strncmp(s, BUILD, strlen(BUILD)) || !strncmp(s, ".tmp-", 5) || !strncmp(s, ".retired-", 9);
+}
+
+static int version_name(const char *s) { return s[0] == 'v' && rlc_valid_token(s, 95); }
+
+/* Delete an idle tree at once: 0 removed, 1 kept (busy), -1 failed. The lease check cannot
+ * see an open or exec that resolved a path just before it (docs/architecture.md); under the
+ * vendor lock no session launch can, which leaves a stray external exec. */
+static int remove_idle(const char *root, const char *name) {
+    char p[RLC_PATH_MAX];
+    snprintf(p, sizeof p, "%s/%s", root, name);
+    if (busy(p)) {
+        rlc_log('I', "rld", "kept %s: cannot prove all its files are idle", name);
+        return 1;
+    }
+    if (rlc_rm_rf(p) < 0) {
+        rlc_log('E', "rld", "cannot remove %s: %s", name, strerror(errno));
+        return -1;
+    }
+    rlc_log('I', "rld", "removed %s", name);
+    return 0;
+}
+
+#define PRUNE_VERSIONS 1   /* also idle published versions other than keep1/keep2 */
+
+/* Always deletes idle leftovers. A busy published version keeps its name: a session not yet
+ * switched launches from it by absolute path; a later prune deletes it once idle. `kept`
+ * counts the busy entries. */
+static int prune_versions(const char *keep1, const char *keep2, int flags, int *kept) {
+    char root[RLC_PATH_MAX];
+    vendor_root(root, sizeof root);
+    DIR *d = opendir(root);
+    if (!d) {
+        if (errno == ENOENT) return 0;
+        rlc_log('E', "rld", "cannot list %s: %s", root, strerror(errno));
+        return -1;
+    }
+    int rc = 0;
+    for (;;) {
+        errno = 0;
+        struct dirent *e = readdir(d);
+        if (!e) {
+            if (errno) { rlc_log('E', "rld", "cannot list %s: %s", root, strerror(errno)); rc = -1; }
+            break;
+        }
+        const char *s = e->d_name;
+        if (!leftover(s)) {
+            if (!(flags & PRUNE_VERSIONS) || !version_name(s)) continue;
+            if ((keep1 && !strcmp(s, keep1)) || (keep2 && !strcmp(s, keep2))) continue;
+        }
+        int r = remove_idle(root, s);
+        if (r < 0) rc = -1;
+        else if (r > 0 && kept) (*kept)++;
+    }
+    closedir(d);
+    return rc;
+}
+
+/* Earlier versions kept the data tree in /data/vendor. On some units init relabels it to
+ * vendor_data_file early in the boot (seen on one 01.00.1600 unit, not on another), and `rld
+ * boot` in dji_services then cannot open it; /data/rotorlink doesn't depend on that.
+ * The tree a version before this one left there moves over once: config, data, state and log
+ * (run and stage are rebuilt). An entry the new tree already has stays where it is and goes
+ * with the old tree. */
+static void move_legacy_data(void) {
+    char old[RLC_PATH_MAX], from[RLC_PATH_MAX], to[RLC_PATH_MAX];
+    rlc_path(old, sizeof old, RL_PATH_LEGACY_DATA_ROOT);
+    if (!rlc_is_dir(old)) return;
+    static const char *const keep[][2] = {
+        { "config", RL_PATH_CONFIG }, { "data", RL_PATH_DATA },
+        { "state", RL_PATH_STATE }, { "log", RL_PATH_LOG },
+    };
+    for (size_t i = 0; i < sizeof keep / sizeof keep[0]; i++) {
+        rlc_join(from, sizeof from, old, keep[i][0]);
+        rlc_path(to, sizeof to, keep[i][1]);
+        if (!rlc_is_dir(from) || rlc_exists(to)) continue;
+        if (rename(from, to) < 0)
+            rlc_log('W', "rld", "move %s to %s: %s", from, to, strerror(errno));
+    }
+    if (rlc_rm_rf(old) < 0) rlc_log('W', "rld", "cannot remove the old data tree %s", old);
+    else rlc_log('I', "rld", "data tree moved from %s to %s", RL_PATH_LEGACY_DATA_ROOT, RL_PATH_DATA_ROOT);
+}
+
+int cmd_commit(const char *stage_arg, int ram) {
+    char stage[RLC_PATH_MAX], index_src[RLC_PATH_MAX], err[300];
+    rlc_log_echo(0);
+    if (lock_vendor() < 0) return rld_fail("cannot lock /vendor: %s", strerror(errno));
+    rlc_path(stage, sizeof stage, stage_arg);
+    snprintf(index_src, sizeof index_src, "%s/%s", stage, RL_FILE_INDEX);
+
+    idx_t x;
+    if (idx_load(&x, index_src, err, sizeof err) < 0) return rld_fail("index: %s", err);
+
+    long long total;
+    if (verify_stage(&x, stage, &total, err, sizeof err) < 0) { idx_free(&x); return rld_fail("%s", err); }
+
+    char root[RLC_PATH_MAX], dirname[96], old[96], prev[96] = "", tmp[RLC_PATH_MAX], dst[RLC_PATH_MAX];
+    idx_dirname(&x, dirname, sizeof dirname);
+    vendor_root(root, sizeof root);
+    snprintf(tmp, sizeof tmp, "%s/" BUILD "%s", root, dirname);
+    snprintf(dst, sizeof dst, "%s/%s", root, dirname);
+
+    if (ram) {
+        if (total > RL_LIMIT_RAM_BYTES / 3) {
+            idx_free(&x);
+            return rld_fail("too big for a RAM install (%lld KB)", total / 1024);
+        }
+        if (plat_is_tmpfs(root) && !rlc_is_dir(dst) && plat_free_bytes(RL_PATH_VENDOR_ROOT) < total + 64 * 1024) {
+            idx_free(&x);
+            return rld_fail("the RAM try is full (what it replaced stays until it ends): end it, then retry");
+        }
+    } else {
+        long long need = total + 4 * 1024 * 1024;
+        if (vendor_free() < need && plat_is_tmpfs(root)) {
+            idx_free(&x);
+            return rld_fail("not enough space on /vendor (%lld KB needed): end the RAM try first "
+                            "(restart the goggles or rl dev push --undo), then retry", total / 1024);
+        }
+        if (vendor_free() < need && check_root() == 0) {
+            char cur[96], rollback[96] = "";
+            if (rld_current_dir(cur, sizeof cur) < 0) {
+                idx_free(&x);
+                return rld_fail("cannot read %s: %s", RL_PATH_CURRENT, strerror(errno));
+            }
+            int known = !cur[0] || read_receipt(cur, NULL, rollback);
+            if (vendor_rw() == 0) prune_versions(cur, rollback, known ? PRUNE_VERSIONS : 0, NULL);
+            if (vendor_ro() < 0) { idx_free(&x); return rld_fail("/vendor is NOT read-only"); }
+        }
+        if (vendor_free() < need) {
+            idx_free(&x);
+            return rld_fail("not enough space on /vendor (%lld KB needed)", total / 1024);
+        }
+    }
+
+    /* switch between RAM and /vendor only after the stage is known good */
+    if ((ram ? enter_ram(err, sizeof err) : leave_ram(err, sizeof err)) < 0) { idx_free(&x); return rld_fail("%s", err); }
+    g_ram = ram;
+    if (rld_current_dir(old, sizeof old) < 0) {
+        idx_free(&x);
+        return rld_fail("cannot read %s: %s", RL_PATH_CURRENT, strerror(errno));
+    }
+    /* The rollback target `prev` is the last version known good: an unsettled current's own
+     * target, else current; none for an identical retry of a settled one. Without a receipt for
+     * current its target is unknown, so no other version is deleted. */
+    int identical = !strcmp(old, dirname), known = !old[0] || read_receipt(old, NULL, prev);
+    if (!identical && (!prev[0] || !strcmp(prev, dirname))) strcpy(prev, old);
+
+    rlc_log('I', "rld", "commit %s (%d files, %lld KB)%s", dirname, x.nfiles, total / 1024,
+            ram ? " to RAM" : "");
+    if (vendor_rw() < 0) { idx_free(&x); vendor_ro(); return rld_fail("cannot remount /vendor read-write"); }
+
+    int fail = 0, has_rc = x.rc[0] != 0;
+    const char *what = "";
+    if (!fail && vendor_dir(root, RL_TREE_VENDOR_MODE, RL_TREE_VENDOR_LABEL) < 0) { fail = 1; what = "create vendor root"; }
+    int same = !fail && rlc_is_dir(dst);   /* identical content is already installed */
+    if (!fail && !same) {
+        if (rlc_rm_rf(tmp) < 0) {   /* an aborted commit's: never published */
+            fail = 1; what = "clear temporary version";
+        } else if (write_version(&x, stage, tmp, index_src) < 0 || rename(tmp, dst) < 0) {
+            fail = 1; what = "write version";
+            rlc_rm_rf(tmp);
+        }
+        rlc_fsync_dir(root);
+    }
+    int rc_ready = 0;
+    if (!fail && !ram) {
+        char rcsrc[RLC_PATH_MAX];
+        snprintf(rcsrc, sizeof rcsrc, "%s/%s", dst, x.rc);
+        rc_ready = prepare_rc(has_rc ? rcsrc : NULL);
+        if (rc_ready < 0) { fail = 1; what = "prepare boot rc"; }
+    }
+    /* before the receipt creates the new state directory, or the old state would stay behind */
+    if (!fail) move_legacy_data();
+    char id[33] = "";
+    int receipt = fail ? -1 : new_install_id(id, dirname, prev);
+    if (!fail && receipt != 0) { fail = 1; what = receipt > 0 ? "receipt directory not synced" : "record install ID"; }
+    int sw = fail ? -1 : identical ? 0 : swap_current(dirname);
+    char rc[RLC_PATH_MAX], rc_tmp[RLC_PATH_MAX];
+    P(rc, RL_PATH_BOOT_RC);
+    snprintf(rc_tmp, sizeof rc_tmp, "%s.new", rc);
+    if (sw >= 0 && !ram && (rc_ready ? rename(rc_tmp, rc) : !has_rc ? remove_rc() : 0) < 0) {
+        fail = 1;
+        what = identical || swap_current(old) == 0 ? "publish boot rc; current unchanged" : "publish boot rc; could not restore current";
+    }
+    if (rc_ready > 0) unlink(rc_tmp);
+    if (!fail && sw) { fail = 1; what = sw > 0 ? "sync current (it is swapped)" : "swap current"; }
+    /* the new version is current: a cleanup error is logged, it does not fail the commit */
+    if (!fail) prune_versions(dirname, prev, known ? PRUNE_VERSIONS : 0, NULL);
+    int ro_fail = vendor_ro() < 0;
+
+    char terr[300] = "";
+    if (!fail && rld_tree_ensure(&x, terr, sizeof terr) != 0) rlc_log('E', "rld", "data tree: %s", terr);
+    if (!fail) {
+        char b[300], p[RLC_PATH_MAX];
+        rld_build_id(b, sizeof b);
+        strncat(b, "\n", sizeof b - strlen(b) - 1);
+        rlc_join(p, sizeof p, RL_PATH_STATE, RL_FILE_BUILD);
+        rlc_write_str(p, b);
+        if (!ram && !has_rc && rld_arm(0, err, sizeof err) < 0) { fail = 1; what = err; }
+        rlc_rm_rf(stage);
+    }
+    idx_free(&x);
+    char published[96];
+    if ((fail || ro_fail) && receipt >= 0 && rld_current_dir(published, sizeof published) == 0 && !strcmp(published, dirname)) {
+        char msg[420];
+        snprintf(msg, sizeof msg, "receipt %s published for %s (previous: %s), but %s%s", id, dirname,
+                 prev[0] ? prev : "none", fail ? what : "read-only remount failed", ro_fail ? "; /vendor is NOT read-only" : "");
+        printf("{\"ok\":false,\"error\":"); rlc_json_str(stdout, msg);
+        printf(",\"install_id\":\"%s\",\"dir\":\"%s\",\"previous\":", id, dirname);
+        rlc_json_str(stdout, prev[0] ? prev : NULL); puts("}");
+        return 1;
+    }
+    if (fail) return rld_fail("commit failed: %s%s", what, ro_fail ? "; /vendor is NOT read-only" : "");
+    if (ro_fail) return rld_fail("installed, but /vendor is NOT read-only");
+    printf("{\"ok\":true,\"dir\":\"%s\",\"install_id\":\"%s\",\"previous\":", dirname, id);
+    rlc_json_str(stdout, prev[0] ? prev : NULL);
+    printf(",\"boot_start\":%s,\"ram\":%s,\"tree\":", has_rc && !ram ? "true" : "false", ram ? "true" : "false");
+    rlc_json_str(stdout, terr[0] ? terr : NULL);
+    printf("}\n");
+    return 0;
+}
+
+int cmd_finalize(const char *expect, const char *id, int arm) {
+    char cur[96];
+    if (lock_vendor() < 0) return rld_fail("cannot lock /vendor: %s", strerror(errno));
+    g_ram = rld_is_ram();
+    if (check_root() < 0) return rld_fail("%s is not a directory", RL_PATH_VENDOR_ROOT);
+    if (rld_current_dir(cur, sizeof cur) < 0) return rld_fail("cannot read %s: %s", RL_PATH_CURRENT, strerror(errno));
+    if (!cur[0]) return rld_fail("nothing installed");
+    if (expect && strcmp(cur, expect)) return rld_fail("current is %s, not %s: a later install replaced it", cur, expect);
+    if (id && !read_receipt(cur, id, NULL)) return rld_fail("a later install replaced it, or the install ID is missing");
+    if (expect && !rld_session_healthy(cur)) return rld_fail("no healthy session running %s", cur);
+    if (id && save_receipt(id, cur, "") != 0) return rld_fail("cannot mark the version healthy");
+    if (!id && discard_receipt() < 0) return rld_fail("cannot clear the pending install");
+    if (vendor_rw() < 0) { vendor_ro(); return rld_fail("cannot remount /vendor read-write"); }
+    int clean = prune_versions(cur, NULL, PRUNE_VERSIONS, NULL) == 0;
+    if (vendor_ro() < 0) return rld_fail("%s/vendor is NOT read-only", clean ? "" : "cleanup failed (see the log); ");
+    /* /vendor is read-only again: a cleanup failure is a warning, the install stands */
+    char berr[300] = "";
+    int boot_failed = expect && rld_arm(arm, berr, sizeof berr) < 0;
+    printf("{\"ok\":%s,\"kept\":\"%s\",\"cleanup\":", boot_failed ? "false" : "true", cur);
+    rlc_json_str(stdout, clean ? NULL : "failed (see the log)");
+    printf(",\"boot\":");
+    rlc_json_str(stdout, expect && !boot_failed ? (arm ? "armed" : "off") : NULL);
+    if (boot_failed) { printf(",\"error\":"); rlc_json_str(stdout, berr); }
+    printf("}\n");
+    return boot_failed ? 1 : 0;
+}
+
+/* `swapped` tells the installer whether `current` changed, also when the command failed. */
+static int rollback_result(int swapped, const char *current, const char *err) {
+    printf("{\"ok\":%s,\"swapped\":%s,\"current\":", err ? "false" : "true", swapped ? "true" : "false");
+    rlc_json_str(stdout, current);
+    if (err) { printf(",\"error\":"); rlc_json_str(stdout, err); }
+    printf("}\n");
+    return err ? 1 : 0;
+}
+
+int cmd_rollback(const char *from, const char *id, const char *to) {
+    char cur[96], other[96] = "", root[RLC_PATH_MAX];
+    if (lock_vendor() < 0) return rld_fail("cannot lock /vendor: %s", strerror(errno));
+    g_ram = rld_is_ram();
+    vendor_root(root, sizeof root);
+    int r = check_root();
+    if (r != 0) return rld_fail("%s", r > 0 ? "nothing installed" : "the vendor root is not a directory");
+    if (rld_current_dir(cur, sizeof cur) < 0) return rld_fail("cannot read %s: %s", RL_PATH_CURRENT, strerror(errno));
+    if (from && strcmp(cur, from))
+        return rld_fail("current is %s, not %s: a later install replaced it", cur[0] ? cur : "nothing", from);
+    char previous[96] = "";
+    if (id && !read_receipt(cur, id, previous)) return rld_fail("a later install replaced it, or the install ID is missing");
+    if (to && strcmp(to, previous)) return rld_fail("not this install's rollback target");
+    DIR *d = opendir(root);
+    if (!d) return rld_fail("cannot list %s: %s", root, strerror(errno));
+    struct dirent *e;
+    int n = 0;
+    while ((e = readdir(d))) {
+        if (!version_name(e->d_name) || !strcmp(e->d_name, cur) || (to && strcmp(e->d_name, to))) continue;
+        snprintf(other, sizeof other, "%s", e->d_name);
+        n++;
+    }
+    closedir(d);
+    if (n != 1) return rld_fail(n ? "more than one other version" : "no previous version to roll back to");
+    char path[RLC_PATH_MAX], indexed[96], why[200];
+    struct stat st;
+    snprintf(path, sizeof path, "%s/%s", root, other);
+    if (lstat(path, &st) < 0 || !S_ISDIR(st.st_mode)) return rld_fail("rollback target is not a directory");
+    snprintf(path, sizeof path, "%s/%s/%s", root, other, RL_FILE_INDEX);
+    idx_t x;
+    if (lstat(path, &st) < 0 || !S_ISREG(st.st_mode) || idx_load(&x, path, why, sizeof why) < 0)
+        return rld_fail("invalid index for rollback target %s", other);
+    idx_dirname(&x, indexed, sizeof indexed);
+    idx_free(&x);
+    if (strcmp(indexed, other)) return rld_fail("index does not match rollback target %s", other);
+    if (from && rld_stop_to_stock() < 0) return rld_fail("session did not stop");
+    if (vendor_rw() < 0) { vendor_ro(); return rollback_result(0, cur, "cannot remount /vendor read-write"); }
+    int sw = swap_current(other);
+    if (sw == 0) {
+        if (discard_receipt() < 0) rlc_log('W', "rld", "could not remove the reverted install's receipt");
+        prune_versions(other, NULL, PRUNE_VERSIONS, NULL);
+    }
+    int ro_fail = vendor_ro() < 0;
+    if (sw < 0) return rollback_result(0, cur, ro_fail ? "rollback failed; /vendor is NOT read-only" : "rollback failed");
+    rlc_log('I', "rld", "rolled back from %s to %s", cur, other);
+    if (sw > 0 || ro_fail)
+        return rollback_result(1, other, sw > 0 && ro_fail ? "rolled back, but not synced and /vendor is NOT read-only"
+                                         : sw > 0 ? "rolled back, but current is not synced"
+                                                  : "rolled back, but /vendor is NOT read-only");
+    return rollback_result(1, other, NULL);
+}
+
+/* Everything but busy versions and leftovers; the root itself when nothing stays. */
+static int rm_vendor_tree(const char *root, int *left) {
+    char cur[RLC_PATH_MAX];
+    rlc_path(cur, sizeof cur, RL_PATH_CURRENT);
+    int fail = unlink(cur) < 0 && errno != ENOENT;
+    if (prune_versions(NULL, NULL, PRUNE_VERSIONS, left) < 0) fail = 1;
+    DIR *d = opendir(root);
+    if (!d) return -1;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        const char *s = e->d_name;
+        if (!strcmp(s, ".") || !strcmp(s, "..") || version_name(s) || leftover(s)) continue;
+        char p[RLC_PATH_MAX];
+        snprintf(p, sizeof p, "%s/%s", root, s);
+        if (rlc_rm_rf(p) < 0) fail = 1;
+    }
+    closedir(d);
+    if (!*left && rmdir(root) < 0) fail = 1;
+    return fail ? -1 : 0;
+}
+
+int cmd_uninstall(int purge) {
+    if (lock_vendor() < 0) return rld_fail("cannot lock /vendor: %s", strerror(errno));
+    if (rld_stop_to_stock() < 0) return rld_fail("session did not stop");
+
+    char err[200], root[RLC_PATH_MAX];
+    int was_ram = rld_is_ram();
+    if (leave_ram(err, sizeof err) < 0) return rld_fail("%s", err);
+    g_ram = 0;
+
+    /* the trigger goes first: whatever fails below, the next boot must not try
+     * to load an rc that is on its way out */
+    int fail = boot_trigger_remove() < 0, ro_fail = 0, left = 0;
+    vendor_root(root, sizeof root);
+    int r = check_root();
+    if (r < 0) return rld_fail("%s is not a directory", RL_PATH_VENDOR_ROOT);
+    if (r == 0) {
+        if (vendor_rw() < 0) { vendor_ro(); return rld_fail("cannot remount /vendor read-write"); }
+        if (remove_rc() < 0) fail = 1;
+        if (rm_vendor_tree(root, &left) < 0) fail = 1;
+        ro_fail = vendor_ro() < 0;
+        if (left) rlc_log('I', "rld", "%d busy version(s) stay on /vendor until idle", left);
+    }
+
+    /* user config and data stay unless purged; state, run and stage go */
+    const char *gone[] = { RL_PATH_STATE, RL_PATH_RUN, RL_PATH_STAGE, RL_PATH_UPLOADS };
+    for (size_t i = 0; i < sizeof gone / sizeof gone[0]; i++) {
+        char p[RLC_PATH_MAX];
+        rlc_path(p, sizeof p, gone[i]);
+        rlc_rm_rf(p);
+    }
+    if (purge) {
+        char p[RLC_PATH_MAX];
+        rlc_path(p, sizeof p, RL_PATH_DATA_ROOT);
+        rlc_rm_rf(p);
+        rlc_path(p, sizeof p, RL_PATH_LEGACY_DATA_ROOT);
+        rlc_rm_rf(p);
+    } else {
+        rlc_log('I', "rld", "uninstalled (config and data kept)");
+    }
+    if (fail) return rld_fail("uninstall incomplete%s", ro_fail ? "; /vendor is NOT read-only" : "");
+    if (ro_fail) return rld_fail("uninstalled, but /vendor is NOT read-only");
+    printf("{\"ok\":true,\"purged\":%s,\"ram\":%s,\"left\":%d}\n", purge ? "true" : "false", was_ram ? "true" : "false", left);
+    return 0;
+}

@@ -1,0 +1,14 @@
+# OPENDJ Companion runtime dependencies.
+#
+# The core engine, CLI, web dashboard and test suite run with NO third-party
+# packages at all (standard library only). The packages below unlock the full
+# experience and are imported lazily, so a missing one degrades gracefully with
+# a clear message instead of crashing.
+
+PySide6>=6.5      # Companion GUI
+pyusb>=1.2        # libusb backend for the DUML "enable ADB" service-mode packet
+libusb-package>=1.0.26  # a bundled libusb library for pyusb (Windows/macOS)
+
+# External programs (NOT pip-installable; detected/located at runtime):
+#   - ffmpeg  (screen capture + hardware H.264 encode; NVENC/AMF/QSV/VAAPI/VideoToolbox)
+#   - adb     (Android platform-tools)
