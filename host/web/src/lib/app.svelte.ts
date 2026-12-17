@@ -359,6 +359,7 @@ class App {
     this.screen = "connecting";
     this.stage = "usb";
     this.needClick = false;
+    this.log("connecting…");
     try {
       if (await this.tryLink()) return;
       let dev: WebAdbDevice | null = null;

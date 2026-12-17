@@ -21,6 +21,8 @@ export interface EnableOpts {
   /** Called after the handshake; return false to stop before enabling. */
   confirmFirmware: (fw: FirmwareInfo) => Promise<boolean>;
   allowScan?: boolean;
+  /** Shorter time limits (tests). */
+  limits?: Partial<UsbLimits>;
 }
 
 export class UsbClaimError extends Error {
@@ -30,6 +32,40 @@ export class UsbClaimError extends Error {
     this.name = "UsbClaimError";
     this.reason = reason;
   }
+}
+
+/** WebUSB calls have no timeout, and on Windows one can stay pending for good: an interface
+ * another program holds, an endpoint the goggles stop reading. A step that has not settled
+ * within its limit fails with this, named, instead of leaving Connect spinning. */
+export class UsbTimeoutError extends Error {
+  readonly step: string;
+  readonly ms: number;
+  constructor(step: string, ms: number) {
+    super(`${step}: no answer within ${ms / 1000} s`);
+    this.name = "UsbTimeoutError";
+    this.step = step;
+    this.ms = ms;
+  }
+}
+
+export type UsbLimits = { open: number; claim: number; transfer: number; release: number };
+export const USB_LIMITS: UsbLimits = { open: 8000, claim: 8000, transfer: 3000, release: 3000 };
+
+function within<T>(p: Promise<T>, ms: number, step: string): Promise<T> {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  // a call that settles after its limit must not surface as an unhandled rejection
+  p.catch(() => {});
+  const late = new Promise<never>((_, reject) => { t = setTimeout(() => reject(new UsbTimeoutError(step, ms)), ms); });
+  return Promise.race([p, late]).finally(() => clearTimeout(t));
+}
+
+const errText = (e: unknown) => e instanceof Error ? e.message : String(e);
+const disconnected = (e: unknown) => /disconnected|NO_DEVICE/i.test(errText(e));
+const goneError = () =>
+  new Error("the goggles dropped off USB while connecting: wait until their menu shows, check the cable, then connect again");
+
+async function closeQuietly(d: USBDevice, ms: number): Promise<void> {
+  try { await within(d.close(), ms, "closing the goggles"); } catch { /* gone, or re-enumerating */ }
 }
 
 type Pipe = { iface: number; epOut: number; epIn: number };
@@ -65,7 +101,7 @@ export function resolvePipes(d: USBDevice, ports: DumlPort[]): Pipe[] {
   return pipes;
 }
 
-async function handshake(d: USBDevice, pipe: Pipe, packets: Uint8Array[], initCount: number): Promise<Uint8Array> {
+async function handshake(d: USBDevice, pipe: Pipe, packets: Uint8Array[], initCount: number, lim: UsbLimits, log: (s: string) => void): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
   let done = false;
   let reading = true;
@@ -82,7 +118,10 @@ async function handshake(d: USBDevice, pipe: Pipe, packets: Uint8Array[], initCo
     }
   })();
   for (let i = 0; i < packets.length && !done; i++) {
-    try { await d.transferOut(pipe.epOut, packets[i] as BufferSource); } catch { break; }
+    try { await within(d.transferOut(pipe.epOut, packets[i] as BufferSource), lim.transfer, `sending to interface ${pipe.iface}`); } catch (e) {
+      log(`interface ${pipe.iface}: ${errText(e)}`);
+      break;
+    }
     await sleep(i < initCount ? 50 : 60);
   }
   for (let i = 0; i < 20 && !done; i++) await sleep(50);
@@ -99,14 +138,18 @@ function concat(parts: Uint8Array[]): Uint8Array {
 }
 
 /** Send packets until the device disconnects (= switched to ADB). */
-async function sendUntilGone(usb: USB, d: USBDevice, pipe: Pipe, pkts: Uint8Array[], waitMs: number): Promise<number | null> {
+async function sendUntilGone(usb: USB, d: USBDevice, pipe: Pipe, pkts: Uint8Array[], waitMs: number, lim: UsbLimits): Promise<number | null> {
   let gone = false;
   const onDisc = (e: USBConnectionEvent) => { if (e.device === d) gone = true; };
   usb.addEventListener("disconnect", onDisc);
   try {
     await sleep(200);
     for (const pkt of pkts) {
-      try { await d.transferOut(pipe.epOut, pkt as BufferSource); } catch { return pkt[10]; }
+      // a failed send means the goggles went (they switch at once); one still pending only that
+      // they did not take it, so the wait below decides
+      try { await within(d.transferOut(pipe.epOut, pkt as BufferSource), lim.transfer, "sending the ADB command"); } catch (e) {
+        if (!(e instanceof UsbTimeoutError)) return pkt[10];
+      }
       const end = Date.now() + (pkts.length === 1 ? waitMs : 200);
       while (!gone && Date.now() < end) await sleep(100);
       if (gone) return pkt[10];
@@ -119,12 +162,30 @@ async function sendUntilGone(usb: USB, d: USBDevice, pipe: Pipe, pkts: Uint8Arra
 
 export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResult> {
   const { log } = opts;
+  const lim: UsbLimits = { ...USB_LIMITS, ...opts.limits };
+  if (!opts.pick) log("choose the goggles in the browser's list…");
   const d = opts.pick ? await opts.pick() : await usb.requestDevice({ filters: [{ vendorId: contract.usb.vid }] });
-  log(`opening ${d.productName || "goggles"}…`);
-  await d.open();
-  if (d.configuration === null) await d.selectConfiguration(1);
+  let gone = false;
+  const onDisc = (e: USBConnectionEvent) => { if (e.device === d) gone = true; };
+  usb.addEventListener("disconnect", onDisc);
+  try {
+    return await enableOn(usb, d, opts, lim, () => gone);
+  } catch (e) {
+    await closeQuietly(d, lim.release);
+    throw gone || disconnected(e) ? goneError() : e;
+  } finally {
+    usb.removeEventListener("disconnect", onDisc);
+  }
+}
+
+async function enableOn(usb: USB, d: USBDevice, opts: EnableOpts, lim: UsbLimits, gone: () => boolean): Promise<EnableResult> {
+  const { log } = opts;
+  // not the product name: on the goggles it carries the serial number, and logs get shared
+  log("opening the goggles…");
+  await within(d.open(), lim.open, "opening the goggles");
+  if (d.configuration === null) await within(d.selectConfiguration(1), lim.open, "selecting the USB configuration");
   if (adbInterfacePresent(d)) {
-    try { await d.close(); } catch { /* ignore */ }
+    await closeQuietly(d, lim.release);
     log("ADB is already enabled");
     return { alreadyEnabled: true, firmware: firmwareInfo(null), deviceName: d.productName };
   }
@@ -135,37 +196,46 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
   let claimed = 0;
   let claimErr: string | undefined;
   for (const pipe of resolvePipes(d, probe.ports)) {
-    try { await d.claimInterface(pipe.iface); } catch (e) {
-      claimErr ??= e instanceof Error ? e.message : String(e);
+    log(`claiming interface ${pipe.iface}…`);
+    try { await within(d.claimInterface(pipe.iface), lim.claim, `claiming interface ${pipe.iface}`); } catch (e) {
+      if (gone() || disconnected(e)) throw e;
+      // a claim that never settles: the interface is held elsewhere, and so is the next one
+      if (e instanceof UsbTimeoutError)
+        throw new UsbClaimError(`interface ${pipe.iface} was not handed over within ${lim.claim / 1000} s: on Windows it probably has no WinUSB driver yet, or another program has the goggles open`);
+      log(`interface ${pipe.iface}: ${errText(e)}`);
+      claimErr ??= errText(e);
       continue;
     }
     claimed++;
-    log("handshake…");
-    const hs = parseHandshake(await handshake(d, pipe, probe.handshake, probe.initCount));
+    log(`handshake on interface ${pipe.iface}…`);
+    const raw = await handshake(d, pipe, probe.handshake, probe.initCount, lim, log);
+    if (gone()) throw goneError();
+    const hs = parseHandshake(raw);
     fwVersion ??= hs.firmware;
     if (hs.ok) { live = pipe; break; }
-    try { await d.releaseInterface(pipe.iface); } catch { /* ignore */ }
+    log(`interface ${pipe.iface}: no DJI answer (${raw.length} bytes back)`);
+    try { await within(d.releaseInterface(pipe.iface), lim.release, `releasing interface ${pipe.iface}`); } catch { /* ignore */ }
   }
   if (!live) {
-    try { await d.close(); } catch { /* ignore */ }
+    await closeQuietly(d, lim.release);
     if (claimed === 0) throw new UsbClaimError(claimErr);
-    throw new Error("the goggles did not answer on any DUML interface — check the cable and that they are switched on");
+    throw new Error("the goggles did not answer on any DUML interface: wait until their menu shows (about 30 s after switching on), check the cable, then connect again");
   }
   const fw = firmwareInfo(fwVersion ?? null);
   log(`firmware ${fw.version ?? "unknown"} (${fw.status})`);
   if (!(await opts.confirmFirmware(fw))) {
-    try { await d.close(); } catch { /* ignore */ }
+    await closeQuietly(d, lim.release);
     throw new Error("stopped before enabling ADB");
   }
 
   const plan = enablePlan(fw.adbCmdId, opts.allowScan ? firmware.scan_cmd_ids : []);
   log(`enabling ADB (cmd_id 0x${fw.adbCmdId.toString(16)})…`);
-  let cmdId = await sendUntilGone(usb, d, live, [plan.enable], 5000);
+  let cmdId = await sendUntilGone(usb, d, live, [plan.enable], 5000, lim);
   if (cmdId === null && opts.allowScan && plan.candidates.length) {
     log("no switch; scanning other cmd_ids (Developer mode)…");
-    cmdId = await sendUntilGone(usb, d, live, plan.candidates, 0);
+    cmdId = await sendUntilGone(usb, d, live, plan.candidates, 0, lim);
   }
-  try { await d.close(); } catch { /* re-enumerating */ }
+  await closeQuietly(d, lim.release);
   if (cmdId === null) throw new Error("the goggles did not switch to ADB");
   log(`ADB enabled (cmd_id 0x${cmdId.toString(16)}); the goggles reconnect in about 5 s`);
   return { alreadyEnabled: false, firmware: fw, deviceName: d.productName, cmdId };

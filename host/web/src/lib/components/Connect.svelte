@@ -7,6 +7,7 @@
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
   const mobile = /iPhone|iPad|iPod|Android/.test(ua);
+  const windows = !mobile && /Windows/.test(ua);
   const tap = mobile ? "tap" : "click";
   const stages: [ConnectStage, string][] = [
     ["usb", "Unlocking the goggles' USB access"],
@@ -15,6 +16,16 @@
   ];
   const at = $derived(stages.findIndex(([k]) => k === app.stage));
   const connecting = $derived(app.screen === "connecting");
+  // the log while connecting too: a step that waits on the goggles shows which one it is
+  const showLog = $derived(app.lines.length > 0 && (connecting || app.needClick || !!app.error || app.claimError !== null));
+  let logOpen = $state(false);
+  let logPre = $state<HTMLElement>();
+  let copied = $state(false);
+  $effect(() => { void app.lines; if (logOpen && logPre) logPre.scrollTop = logPre.scrollHeight; });
+  async function copyLog() {
+    try { await navigator.clipboard.writeText(app.hostLog.join("\n")); copied = true; setTimeout(() => (copied = false), 2000); }
+    catch { /* no clipboard permission: the text can still be selected */ }
+  }
 </script>
 
 <div class="connect card">
@@ -70,13 +81,17 @@
   {#if !connecting}
     <div class="help">
       {#if !mobile && app.claimError === null}
-        <details>
-          <summary>Windows: the goggles don't show up in the list</summary>
-          <p class="small">Install the WinUSB driver once: open <a href="https://zadig.akeo.ie">Zadig</a>, Options → List All Devices, choose
-            <b>BULK Interface (Interface 4)</b> (USB ID 2CA3 0020 04), WinUSB, Install or Replace Driver. Only interface 4 is needed.
-            Then replug the goggles and reload this page.</p>
-          <p class="small">Still missing after Connect? Close other programs that use the goggles, e.g. a running <code>adb</code>
-            (<code>adb kill-server</code>): on Windows only one program can use them at a time.</p>
+        <!-- without the driver the goggles still show up in the browser's list; Connect then stops at
+             "claiming interface 4" (validated on hardware), so on Windows this starts open -->
+        <details open={windows}>
+          <summary>Windows: install the USB driver once, or Connect stops at "claiming interface 4"</summary>
+          <p class="small">The goggles show up in the browser's list without it, but Windows only lets the browser use them once their
+            <b>Interface 4</b> has the <b>WinUSB</b> driver, which is part of Windows. Open <a href="https://zadig.akeo.ie">Zadig</a>,
+            Options → List All Devices, pick <b>BULK Interface (Interface 4)</b> (the USB ID ends in <b>04</b>: 2CA3 0020 04; leave
+            the other interfaces alone), keep WinUSB and click Install Driver (or Replace Driver). Then replug the goggles and reload
+            this page.</p>
+          <p class="small">Still stuck? Close other programs that use the goggles: the ROTORLINK 0.4 Companion, DJI Assistant 2, a
+            running <code>adb</code> (<code>adb kill-server</code>). On Windows only one program can use them at a time.</p>
         </details>
         <details>
           <summary>Linux: permission denied or goggles don't connect</summary>
@@ -93,8 +108,12 @@ sudo udevadm control --reload</pre>
     </div>
   {/if}
 
-  {#if app.lines.length && (app.needClick || app.error)}
-    <details><summary>Details</summary><pre class="log">{app.lines.join("\n")}</pre></details>
+  {#if showLog}
+    <details class="live" bind:open={logOpen}>
+      <summary>{connecting ? "Live log" : "Log"}</summary>
+      <pre class="log" bind:this={logPre} aria-live="off">{app.lines.join("\n")}</pre>
+      <button class="link small" onclick={copyLog}>{copied ? "Copied" : "Copy log"}</button>
+    </details>
   {/if}
 </div>
 
@@ -114,6 +133,9 @@ sudo udevadm control --reload</pre>
   .now .mark { border-color: var(--accent); border-top-color: transparent; animation: spin 0.9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .help { display: grid; gap: 4px; border-top: 1px solid var(--line); padding-top: 12px; }
+  .live { display: grid; gap: 8px; }
+  .live .log { max-height: 240px; }
+  .live .link { justify-self: start; }
   .help p { padding: 6px 0 4px; }
   .cmd { margin: 6px 0 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
   @media (max-width: 600px) { .connect { padding: 20px; } .connect .big { width: 100%; } }

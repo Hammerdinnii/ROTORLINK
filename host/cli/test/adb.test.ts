@@ -6,7 +6,7 @@ import "../src/commands.ts";
 import { commands } from "../src/registry.ts";
 
 test("rl adb --serial opens only the matching DJI USB device, never a fallback", async () => {
-  const fake = `export class WebUSB {
+  const fake = `export class WebUSB extends EventTarget {
     async getDevices() {
       return [[${device.usb.vid}, "other"], [${device.usb.vid}, "chosen"], [0, "missing"]].map(([vendorId, serialNumber]) => ({
         vendorId, serialNumber, productName: "Goggles", async open() { throw Error("opened " + serialNumber); }

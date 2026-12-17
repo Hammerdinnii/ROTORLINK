@@ -16,9 +16,10 @@
   {#if app.claimError}<span class="small muted">{app.claimError}</span>{/if}
   <ul class="claim-list small">
     {#if !mobile}
-      <li><strong>Windows:</strong> Interface 4 needs the <b>WinUSB</b> driver. Open <a href="https://zadig.akeo.ie" target="_blank" rel="noopener">Zadig</a>,
-        <b>Options → List All Devices</b>, select <b>BULK Interface (Interface 4)</b> (<code>2CA3 0020 04</code>), choose <b>WinUSB</b>, click <b>Replace Driver</b>, then replug.
-        Also close DJI Assistant, any running <code>adb</code> (<code>adb kill-server</code>), or another tab using the goggles.</li>
+      <li><strong>Windows:</strong> Interface 4 needs the <b>WinUSB</b> driver, once. Open <a href="https://zadig.akeo.ie" target="_blank" rel="noopener">Zadig</a>,
+        <b>Options → List All Devices</b>, select <b>BULK Interface (Interface 4)</b> (the USB ID ends in <b>04</b>: <code>2CA3 0020 04</code>; not the other
+        interfaces), keep <b>WinUSB</b>, click <b>Install Driver</b> (or <b>Replace Driver</b>), then replug.
+        Also close the ROTORLINK 0.4 Companion, DJI Assistant, any running <code>adb</code> (<code>adb kill-server</code>), or another tab using the goggles.</li>
       <li><strong>Linux:</strong> Run these two commands, then replug the goggles:
         <pre class="cmd">echo 'SUBSYSTEM=="usb", ATTR&#123;idVendor&#125;=="2ca3", MODE="0660", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/51-dji-goggles.rules
 sudo udevadm control --reload</pre></li>
