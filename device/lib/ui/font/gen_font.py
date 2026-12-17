@@ -2,7 +2,8 @@
 # Render the UI fonts into small glyph atlases (.tgf) the goggles read with no
 # font engine. Run after changing sizes or glyphs; the outputs are committed:
 #   python3 device/lib/ui/font/gen_font.py
-# Needs Pillow. Fonts: Atkinson Hyperlegible and Atkinson Hyperlegible Mono (SIL OFL 1.1, see OFL.txt).
+# Needs Pillow. Fonts: Atkinson Hyperlegible and Atkinson Hyperlegible Mono for text, Saira for the console's
+# titles, wordmark and labels, read from the web app's subset so both draw it alike (SIL OFL 1.1, see OFL.txt).
 #
 # .tgf, little-endian:
 #   "TGF1", u16 size_px, u16 line_h, u16 ascent, u16 count, u32 reserved
@@ -16,27 +17,35 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 HERE = Path(__file__).resolve().parent
-# face -> (file, variable-font instance or None)
+SAIRA = HERE.parents[3] / "host/web/src/lib/fonts/saira.woff2"
+# face -> (file, a variable font's named instance or [weight, width] axes, or None)
 FACES = {"regular": ("AtkinsonHyperlegible-Regular.ttf", None), "bold": ("AtkinsonHyperlegible-Bold.ttf", None),
-         "mono": ("AtkinsonHyperlegibleMono.ttf", b"Regular")}
-# name -> (face, size in px)
-FONTS = {"body": ("regular", 34), "strong": ("bold", 34), "small": ("regular", 26), "title": ("bold", 52),
-         "mono": ("mono", 26)}
+         "mono": ("AtkinsonHyperlegibleMono.ttf", b"Regular"),
+         "saira-title": (SAIRA, [600, 112]), "saira-brand": (SAIRA, [640, 125]), "saira-label": (SAIRA, [620, 112])}
 EXTRA = "·…–—‹›°×"
 CHARS = [chr(c) for c in range(32, 127)] + list(EXTRA)
+CAPS = [c for c in CHARS if not c.islower()]
+# name -> (face, size in px, extra advance in px: letter spacing for the small capitals, characters).
+# The wordmark and the labels (drawn in capitals) leave out what they never show: each Saira atlas
+# is 20 to 100 KB of the bundle's size budget.
+FONTS = {"body": ("regular", 34, 0, CHARS), "strong": ("bold", 34, 0, CHARS), "small": ("regular", 26, 0, CHARS),
+         "title": ("bold", 52, 0, CHARS), "mono": ("mono", 26, 0, CHARS), "display": ("saira-title", 52, 0, CHARS),
+         "brand": ("saira-brand", 40, 1, list(" ?ABCDEFGHIJKLMNOPQRSTUVWXYZ")), "label": ("saira-label", 24, 2, CAPS)}
 
 
-def build(face: str, px: int) -> bytes:
+def build(face: str, px: int, tracking: int, chars: list[str]) -> bytes:
     file, instance = FACES[face]
     font = ImageFont.truetype(str(HERE / file), px)
-    if instance:
+    if isinstance(instance, bytes):
         font.set_variation_by_name(instance)
+    elif instance:
+        font.set_variation_by_axes(instance)
     ascent, descent = font.getmetrics()
     table, data = [], bytearray()
-    for ch in CHARS:
+    for ch in chars:
         x0, y0, x1, y1 = font.getbbox(ch)
         w, h = max(0, x1 - x0), max(0, y1 - y0)
-        adv = round(font.getlength(ch))
+        adv = round(font.getlength(ch)) + tracking
         img = Image.new("L", (max(w, 1), max(h, 1)), 0)
         if w and h:
             ImageDraw.Draw(img).text((-x0, -y0), ch, font=font, fill=255)
@@ -49,9 +58,9 @@ def build(face: str, px: int) -> bytes:
 
 
 def main() -> int:
-    for name, (face, px) in FONTS.items():
+    for name, (face, px, tracking, chars) in FONTS.items():
         out = HERE / f"{name}.tgf"
-        blob = build(face, px)
+        blob = build(face, px, tracking, chars)
         out.write_bytes(blob)
         print(f"{out.name}: {len(blob)} bytes")
     return 0

@@ -1,7 +1,7 @@
 <script lang="ts">
   // "Start automatically at power-on": the one switch that makes the mods persistent, with
   // when it turns itself off, the last boot and the failed-start counter. The text is
-  // host/core's (the CLI prints the same). It sits inside the status card ("Mods are running").
+  // host/core's (the CLI prints the same). It sits inside the status card ("Mods online").
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";

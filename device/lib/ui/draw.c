@@ -26,7 +26,12 @@
 
 /* ---- fonts ------------------------------------------------------------- */
 
-static const char *const FONT_FILES[RL_FONT_COUNT] = { "body.tgf", "strong.tgf", "small.tgf", "title.tgf", "mono.tgf" };
+static const char *const FONT_FILES[RL_FONT_COUNT] = { "body.tgf", "strong.tgf", "small.tgf", "title.tgf", "mono.tgf",
+                                                        "display.tgf", "brand.tgf", "label.tgf" };
+/* The Saira faces came later: where a tree lacks them (a runtime installed before), draw with the
+ * Atkinson face of the same role rather than refuse to open. */
+static const char *const FONT_FALLBACK[RL_FONT_COUNT] = { [RL_FONT_DISPLAY] = "title.tgf", [RL_FONT_BRAND] = "strong.tgf",
+                                                           [RL_FONT_LABEL] = "small.tgf" };
 
 static int load_font(ui_font *f, const char *path) {
     FILE *fp = fopen(path, "rb");
@@ -53,7 +58,14 @@ int ui_fonts_load(rl_ui *ui, const char *dir) {
     for (int i = 0; i < RL_FONT_COUNT; i++) {
         char p[512];
         snprintf(p, sizeof p, "%s/%s", dir, FONT_FILES[i]);
-        if (load_font(&ui->font[i], p) < 0) { ui_log(ui, 'E', "font %s missing or invalid", p); return -1; }
+        if (load_font(&ui->font[i], p) == 0) continue;
+        if (FONT_FALLBACK[i]) {
+            ui_log(ui, 'W', "font %s missing or invalid, using %s", p, FONT_FALLBACK[i]);
+            snprintf(p, sizeof p, "%s/%s", dir, FONT_FALLBACK[i]);
+            if (load_font(&ui->font[i], p) == 0) continue;
+        }
+        ui_log(ui, 'E', "font %s missing or invalid", p);
+        return -1;
     }
     return 0;
 }
@@ -270,28 +282,119 @@ static void brand_logo(rl_ui *ui, int x, int y, const uint32_t *logo, int w, int
     }
 }
 
-#define PANEL_X 400
-#define PANEL_W 1120
+/* HUD corner marks: an L of `arm` px at each corner of the box, t px thick */
+static void brackets(rl_ui *ui, int x, int y, int w, int h, int arm, int t, uint32_t c) {
+    rl_ui_rect(ui, x, y, arm, t, 0, c);
+    rl_ui_rect(ui, x, y, t, arm, 0, c);
+    rl_ui_rect(ui, x + w - arm, y, arm, t, 0, c);
+    rl_ui_rect(ui, x + w - t, y, t, arm, 0, c);
+    rl_ui_rect(ui, x, y + h - t, arm, t, 0, c);
+    rl_ui_rect(ui, x, y + h - arm, t, arm, 0, c);
+    rl_ui_rect(ui, x + w - arm, y + h - t, arm, t, 0, c);
+    rl_ui_rect(ui, x + w - t, y + h - arm, t, arm, 0, c);
+}
 
-/* popup card: opaque (only its rounded corners let the UI show); the edge is the accent
- * at 23 % over the card, mixed in advance */
+/* popup card: opaque (only its cut corners let the UI show); the edge is the accent at 23 % over
+ * the card, mixed in advance */
 #define C_CARD       0xff0b0f15u
 #define C_CARD_EDGE  0xff16354bu
 
-void rl_ui_message(rl_ui *ui, const char *title, const char *text) {
-    ui_state_message(ui, title, text);
-    if (ui->popup) {
-        memset(ui->px, 0, (size_t)RL_UI_W * RL_UI_H * 4);
-        rl_ui_rect(ui, ui->pop_x, ui->pop_y, ui->pop_w, ui->pop_h, 40, C_CARD);
-        rl_ui_outline(ui, ui->pop_x, ui->pop_y, ui->pop_w, ui->pop_h, 40, 2, C_CARD_EDGE);
-    } else {
-        rl_ui_gradient(ui, C_BG_TOP, C_BG_BOTTOM);
-    }
-    int bx = PANEL_X, by = 150;
-    brand_logo(ui, bx, by + 4, rl_logo_large, RL_LOGO_LARGE_W, RL_LOGO_LARGE_H);
-    text_fit(ui, RL_FONT_TITLE, bx + 114, by - 2, title, PANEL_W - 114, C_TEXT);
-    if (text) text_fit(ui, RL_FONT_BODY, PANEL_X, by + 110, text, PANEL_W, C_MUTED);
+/* ROTORLINK's card: a box with its top-left and bottom-right corners cut at 45 degrees, as the
+ * icons' and the web app's cards are. The share of a pixel inside one cut, where t is how far (in
+ * x + y) the cut line lies past the pixel's outer corner: */
+static float cut_share(float t) {
+    return t <= 0 ? 1 : t >= 2 ? 0 : t <= 1 ? 1 - t * t / 2 : (2 - t) * (2 - t) / 2;
 }
+
+static unsigned cut_cov(int px, int py, int x, int y, int w, int h, float c) {
+    if (px < x || py < y || px >= x + w || py >= y + h) return 0;
+    float a = cut_share(c - (float)(px - x) - (float)(py - y));
+    float b = cut_share(c - (float)(x + w - 1 - px) - (float)(y + h - 1 - py));
+    return (unsigned)(a * b * 255 + 0.5f);
+}
+
+/* the columns a cut of c takes from row r of a box (r counted from the cut's corner) */
+static int cut_inset(float c, int r) {
+    float v = c - (float)r;
+    return v <= 0 ? 0 : (int)(v + 0.999f);
+}
+
+static void cut_fill(rl_ui *ui, int x, int y, int w, int h, float c, uint32_t argb) {
+    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
+    int x1 = x + w > RL_UI_W ? RL_UI_W : x + w, y1 = y + h > RL_UI_H ? RL_UI_H : y + h;
+    for (int py = y0; py < y1; py++) {
+        uint32_t *row = ui->px + (size_t)py * RL_UI_W;
+        int lo = x + cut_inset(c, py - y), hi = x + w - cut_inset(c, y + h - 1 - py);
+        for (int px = lo - 3 < x0 ? x0 : lo - 3; px < lo && px < x1; px++) {
+            unsigned cov = cut_cov(px, py, x, y, w, h, c);
+            if (cov) blend(&row[px], argb, cov);
+        }
+        int a = lo < x0 ? x0 : lo, b = hi > x1 ? x1 : hi;
+        span(row + a, b - a, argb);
+        for (int px = hi < x0 ? x0 : hi; px < hi + 3 && px < x1; px++) {
+            unsigned cov = cut_cov(px, py, x, y, w, h, c);
+            if (cov) blend(&row[px], argb, cov);
+        }
+    }
+}
+
+/* its outline, t px thick: the outer shape less the inner one, whose cut lies t px in */
+static void cut_outline(rl_ui *ui, int x, int y, int w, int h, float c, int t, uint32_t argb) {
+    float ci = c - (float)t * 0.5858f;
+    if (ci < 0) ci = 0;
+    int ix = x + t, iy = y + t, iw = w - 2 * t, ih = h - 2 * t;
+    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
+    int x1 = x + w > RL_UI_W ? RL_UI_W : x + w, y1 = y + h > RL_UI_H ? RL_UI_H : y + h;
+    for (int py = y0; py < y1; py++) {
+        uint32_t *row = ui->px + (size_t)py * RL_UI_W;
+        int band = py < iy || py >= iy + ih;
+        /* between lo and hi the inner shape covers the pixel whole: nothing of the outline there */
+        int lo = band ? x1 : ix + cut_inset(ci, py - iy) + 1, hi = band ? x1 : ix + iw - cut_inset(ci, iy + ih - 1 - py) - 1;
+        for (int px = x0; px < x1; px++) {
+            if (px == lo && hi > lo) px = hi;
+            unsigned o = cut_cov(px, py, x, y, w, h, c), i = band ? 0 : cut_cov(px, py, ix, iy, iw, ih, ci);
+            if (o > i) blend(&row[px], argb, o - i);
+        }
+    }
+}
+
+/* the cuts lit: a t px stroke along each */
+static void cut_accent(rl_ui *ui, int x, int y, int w, int h, float c, int t, uint32_t argb) {
+    float k = c + (float)t * 1.4142f;
+    int n = (int)k + 2;
+    for (int r = 0; r < n; r++)
+        for (int i = 0; i < n; i++) {
+            float a = cut_share(c - (float)(i + r)) - cut_share(k - (float)(i + r));
+            if (a <= 0) continue;
+            unsigned cov = (unsigned)(a * 255 + 0.5f);
+            int px[2] = { x + i, x + w - 1 - i }, py[2] = { y + r, y + h - 1 - r };
+            for (int j = 0; j < 2; j++)
+                if (px[j] >= 0 && px[j] < RL_UI_W && py[j] >= 0 && py[j] < RL_UI_H)
+                    blend(&ui->px[(size_t)py[j] * RL_UI_W + px[j]], argb, cov);
+        }
+}
+
+/* corner marks on the two corners a card keeps square */
+static void square_marks(rl_ui *ui, int x, int y, int w, int h, int arm, int t, uint32_t c) {
+    rl_ui_rect(ui, x + w - arm, y, arm, t, 0, c);
+    rl_ui_rect(ui, x + w - t, y, t, arm, 0, c);
+    rl_ui_rect(ui, x, y + h - t, arm, t, 0, c);
+    rl_ui_rect(ui, x, y + h - arm, t, arm, 0, c);
+}
+
+#define CARD_CUT 30
+#define TILE_CUT 10
+#define FRAME_CUT 40
+
+/* the console's own frame, under the status bar */
+static void console_card(rl_ui *ui, int x, int y, int w, int h) {
+    cut_fill(ui, x, y, w, h, FRAME_CUT, C_CARD);
+    cut_outline(ui, x, y, w, h, FRAME_CUT, 2, C_CARD_EDGE);
+    cut_accent(ui, x, y, w, h, FRAME_CUT, 3, C_ACCENT);
+    square_marks(ui, x + 8, y + 8, w - 16, h - 16, 44, 3, C_ACCENT);
+}
+
+
 
 /* A switch with its state in words: on the goggles' small, dim picture the knob's side alone is
  * easy to misread, so "ON" (accent) or "OFF" (muted) stands left of it and the off track gets an
@@ -301,12 +404,14 @@ void rl_ui_message(rl_ui *ui, const char *title, const char *text) {
 static int toggle(rl_ui *ui, int x_end, int y, int on) {
     int x = x_end - SWITCH_W;
     if (on) {
-        rl_ui_rect(ui, x, y, SWITCH_W, SWITCH_H, SWITCH_H / 2, C_ACCENT);
-        rl_ui_rect(ui, x + 48, y + 4, 40, 40, 20, C_ACCENT_INK);
+        rl_ui_rect(ui, x, y, SWITCH_W, SWITCH_H, 8, C_ACCENT);
+        rl_ui_rect(ui, x + 48, y + 4, 40, 40, 5, C_ACCENT_INK);
+        for (int i = 0; i < 3; i++) rl_ui_rect(ui, x + 61 + i * 6, y + 16, 2, 16, 0, C_ACCENT);
     } else {
-        rl_ui_rect(ui, x, y, SWITCH_W, SWITCH_H, SWITCH_H / 2, C_OFF);
-        rl_ui_outline(ui, x, y, SWITCH_W, SWITCH_H, SWITCH_H / 2, 3, C_MUTED);
-        rl_ui_rect(ui, x + 6, y + 6, 36, 36, 18, C_MUTED);
+        rl_ui_rect(ui, x, y, SWITCH_W, SWITCH_H, 8, C_OFF);
+        rl_ui_outline(ui, x, y, SWITCH_W, SWITCH_H, 8, 3, C_MUTED);
+        rl_ui_rect(ui, x + 6, y + 6, 36, 36, 5, C_MUTED);
+        for (int i = 0; i < 3; i++) rl_ui_rect(ui, x + 17 + i * 6, y + 16, 2, 16, 0, C_OFF);
     }
     /* the words right-aligned on the wider one, so every row's switch and word line up */
     int ww = rl_ui_text_width(ui, RL_FONT_STRONG, "OFF");
@@ -340,14 +445,16 @@ int rl_ui_move(const rl_ui_item *items, int n, int sel, int dir) {
     return -1;
 }
 
-static void dot(rl_ui *ui, int x, int y, uint32_t c) { rl_ui_rect(ui, x, y, 20, 20, 10, c); }
+static void dot(rl_ui *ui, int x, int y, uint32_t c) { rl_ui_rect(ui, x + 1, y + 1, 18, 18, 4, c); }
 
 /* ---- the two-pane screen ----------------------------------------------- */
 
 #define PAD 26
-#define RAIL_W 300
-#define PANE_GAP 24
-#define TAB_H 100
+#define TOP_H 76        /* the status bar: logo, wordmark, live lines */
+#define FOOT_H 70       /* the key bar */
+#define RAIL_W 150      /* the categories: icon over a small-capital name, still a vertical list */
+#define PANE_GAP 26
+#define TAB_H 112
 #define TAB_GAP 10
 #define P_ROW 96
 #define P_ROW_GAP 10
@@ -380,6 +487,46 @@ static pb cbox(rl_ui *ui) {
     return ui->popup ? (pb){ ui->pop_x, ui->pop_y, ui->pop_w, ui->pop_h } : (pb){ 0, 0, RL_UI_W, RL_UI_H };
 }
 
+/* the console's first frame (no title) and its last ("Rebooting…"): the logo and wordmark over a
+ * segmented rule, centred, with the title and the text under them */
+void rl_ui_message(rl_ui *ui, const char *title, const char *text) {
+    ui_state_message(ui, title, text);
+    pb c = cbox(ui);
+    if (ui->popup) {
+        memset(ui->px, 0, (size_t)RL_UI_W * RL_UI_H * 4);
+        console_card(ui, c.x, c.y, c.w, c.h);
+    } else {
+        rl_ui_gradient(ui, C_BG_TOP, C_BG_BOTTOM);
+    }
+    int has_title = title && *title, has_text = text && *text;
+    int bh = rl_ui_line_height(ui, RL_FONT_BRAND), dh = rl_ui_line_height(ui, RL_FONT_DISPLAY);
+    int rotor = rl_ui_text_width(ui, RL_FONT_BRAND, "ROTOR"), link = rl_ui_text_width(ui, RL_FONT_BRAND, "LINK");
+    int mark_w = RL_LOGO_LARGE_W + 22 + rotor + link, mark_h = RL_LOGO_LARGE_H > bh ? RL_LOGO_LARGE_H : bh;
+    int block = mark_h + 28 + 4 + (has_title ? 36 + dh : 0) + (has_text ? 6 + 48 : 0);
+    int mx = c.x + (c.w - mark_w) / 2, y = c.y + (c.h - block) / 2;
+    brand_logo(ui, mx, y + (mark_h - RL_LOGO_LARGE_H) / 2, rl_logo_large, RL_LOGO_LARGE_W, RL_LOGO_LARGE_H);
+    int wx = mx + RL_LOGO_LARGE_W + 22, wy = y + (mark_h - bh) / 2 + 4;
+    rl_ui_text(ui, RL_FONT_BRAND, wx, wy, "ROTOR", C_TEXT);
+    rl_ui_text(ui, RL_FONT_BRAND, wx + rotor, wy, "LINK", C_LINK);
+    /* the rule: nine segments, the middle three lit */
+    y += mark_h + 28;
+    int seg = (mark_w - 8 * 8) / 9;
+    for (int i = 0; i < 9; i++) rl_ui_rect(ui, mx + i * (seg + 8), y, seg, 4, 0, i >= 3 && i < 6 ? C_ACCENT : C_LINE);
+    y += 4;
+    int room = c.w - 2 * PAD;
+    if (has_title) {
+        int tw = rl_ui_text_width(ui, RL_FONT_DISPLAY, title);
+        if (tw > room) tw = room;
+        text_fit(ui, RL_FONT_DISPLAY, c.x + (c.w - tw) / 2, y + 36, title, tw, C_TEXT);
+        y += 36 + dh;
+    }
+    if (has_text) {
+        int tw = rl_ui_text_width(ui, RL_FONT_BODY, text);
+        if (tw > room) tw = room;
+        text_fit(ui, RL_FONT_BODY, c.x + (c.w - tw) / 2, y + 6, text, tw, C_MUTED);
+    }
+}
+
 static void rl_icon(rl_ui *ui, int kind, int x, int y, int size, int level, uint32_t color) {
     for (int dy = 0; dy < size; dy++) {
         if (y + dy < 0 || y + dy >= RL_UI_H) continue;
@@ -397,57 +544,87 @@ static int chip_width(rl_ui *ui, const char *text, int limit) {
 }
 
 static void chip(rl_ui *ui, int x, int y, int w, const char *text, uint32_t fg, uint32_t bg) {
-    rl_ui_rect(ui, x, y, w, 34, 17, bg);
+    rl_ui_rect(ui, x, y, w, 34, 5, bg);
     text_fit(ui, RL_FONT_SMALL, x + 11, y + 3, text, w - 22, fg);
 }
 
-static void draw_tab(rl_ui *ui, const rl_ui_tab *t, pb r, int active, int rail_focus, int dim) {
-    uint32_t bg, fg;
-    if (dim && active) { bg = 0xff12202au; fg = 0xff6f9ab3u; }
-    else if (dim) { bg = C_RAIL_ROW; fg = 0xff656d78u; }
-    else if (active && rail_focus) { bg = C_ACCENT; fg = C_ACCENT_INK; }
-    else if (active) { bg = C_ACCENT_DEEP; fg = C_ACCENT; }
-    else { bg = C_RAIL_ROW; fg = C_MUTED; }
-    rl_ui_rect(ui, r.x, r.y, r.w, r.h, 20, bg);
-    if (active && rail_focus && !dim) rl_ui_outline(ui, r.x - 2, r.y - 2, r.w + 4, r.h + 4, 22, 2, C_ACCENT);
-    else if (!active) rl_ui_outline(ui, r.x, r.y, r.w, r.h, 20, 1, 0x14ffffff);
-    rl_icon(ui, t->icon, r.x + 14, r.y + (r.h - 34) / 2, 34, 4, fg);
-    int vw = t->value ? rl_ui_text_width(ui, RL_FONT_SMALL, t->value) : 0;
-    int max = r.w - 62 - 16 - (vw ? vw + 12 : 0) - (t->dot ? 24 : 0);
-    text_fit(ui, RL_FONT_STRONG, r.x + 62, r.y + (r.h - 48) / 2 + 2, t->label, max, fg);
-    if (t->value) {
-        int vy = r.y + (r.h - 37) / 2;
-        if (t->dot) dot(ui, r.x + r.w - 14 - vw - 24, vy + 10, t->dot);
-        rl_ui_text(ui, RL_FONT_SMALL, r.x + r.w - 14 - vw, vy, t->value, active && !dim ? fg : C_MUTED);
-    } else if (t->dot) {
-        dot(ui, r.x + r.w - 30, r.y + (r.h - 20) / 2, t->dot);
-    }
+/* small capitals for LABEL: ASCII letters upper-cased, anything else kept */
+static void capitals(char *out, size_t n, const char *s) {
+    size_t i = 0;
+    for (; s && s[i] && i + 1 < n; i++) out[i] = s[i] >= 'a' && s[i] <= 'z' ? (char)(s[i] - ('a' - 'A')) : s[i];
+    out[i] = 0;
 }
 
-static void draw_live(rl_ui *ui, const rl_ui_screen *s, pb r) {
+static void draw_tab(rl_ui *ui, const rl_ui_tab *t, pb r, int active, int rail_focus, int dim) {
+    uint32_t bg = 0, fg, edge;
+    if (dim && active) { bg = 0xff12202au; fg = 0xff6f9ab3u; edge = 0xff2a5570u; }
+    else if (dim) { fg = 0xff656d78u; edge = 0x18ffffffu; }
+    else if (active && rail_focus) { bg = C_ACCENT; fg = C_ACCENT_INK; edge = C_ACCENT_INK; }
+    else if (active) { bg = C_ACCENT_DEEP; fg = C_ACCENT; edge = C_ACCENT; }
+    else { fg = C_MUTED; edge = 0x30ffffffu; }
+    if (bg) cut_fill(ui, r.x, r.y, r.w, r.h, TILE_CUT, bg);
+    if (active) rl_ui_rect(ui, r.x, r.y + TILE_CUT, 5, r.h - TILE_CUT, 0, edge);
+    else rl_ui_rect(ui, r.x, r.y + 34, 2, r.h - 68, 0, edge);
+    if (active && rail_focus && !dim) brackets(ui, r.x - 5, r.y - 5, r.w + 10, r.h + 10, 20, 2, C_ACCENT);
+    rl_icon(ui, t->icon, r.x + (r.w - 44) / 2, r.y + 16, 44, 4, fg);
+    /* small capitals while they fit (about six letters); a longer name, such as a mod's, in the
+     * body face as written, which fits more before it is cut */
+    char name[64];
+    capitals(name, sizeof name, t->label);
+    int font = RL_FONT_LABEL, room = r.w - 8, lw = rl_ui_text_width(ui, font, name);
+    const char *shown = name;
+    if (lw > room) { font = RL_FONT_SMALL; shown = t->label; lw = rl_ui_text_width(ui, font, shown); }
+    if (lw > room) lw = room;
+    text_fit(ui, font, r.x + (r.w - lw) / 2, r.y + r.h - rl_ui_line_height(ui, font) - 6, shown, lw, fg);
+    /* a count ("2") as a badge in the tile's corner, a status dot in the other */
+    if (t->value) {
+        int vw = rl_ui_text_width(ui, RL_FONT_SMALL, t->value), bw = vw + 16;
+        if (bw > r.w / 2) bw = r.w / 2;
+        rl_ui_rect(ui, r.x + r.w - bw - 8, r.y + 8, bw, 32, 4, active && !dim ? (rail_focus ? C_ACCENT_INK : C_PANE_CHIP) : C_PANE_CHIP);
+        text_fit(ui, RL_FONT_SMALL, r.x + r.w - bw, r.y + 6, t->value, bw - 16, active && !dim ? (rail_focus ? C_ACCENT : fg) : C_MUTED);
+    }
+    if (t->dot) dot(ui, r.x + 12, r.y + 12, t->dot);
+}
+
+/* the status bar: the logo and wordmark (as in docs/assets/ROTORLINK_Logo_dark.png: ROTOR white,
+ * LINK blue), then up to two live lines (dot, name, reading) at the right */
+static void draw_status_bar(rl_ui *ui, const rl_ui_screen *s, pb c) {
+    int y0 = c.y + 14, x = c.x + PAD + 14, right = c.x + c.w - PAD - 14;
+    brand_logo(ui, x, y0 + (TOP_H - RL_LOGO_SMALL_H) / 2, rl_logo_small, RL_LOGO_SMALL_W, RL_LOGO_SMALL_H);
+    int bh = rl_ui_line_height(ui, RL_FONT_BRAND), wx = x + RL_LOGO_SMALL_W + 16, wy = y0 + (TOP_H - bh) / 2 + 3;
+    int rotor = rl_ui_text(ui, RL_FONT_BRAND, wx, wy, "ROTOR", C_TEXT);
+    int link = rl_ui_text(ui, RL_FONT_BRAND, wx + rotor, wy, "LINK", C_LINK);
+    int line = y0 + TOP_H;
+    rl_ui_rect(ui, c.x + PAD, line, c.w - 2 * PAD, 1, 0, C_LINE);
+    rl_ui_rect(ui, x, line - 1, wx + rotor + link - x, 3, 0, C_ACCENT);
+
     int n = s->nlive > 2 ? 2 : s->nlive;
     if (n <= 0) return;
-    int y = r.y + r.h - 22 - n * 42 - 26;
-    rl_ui_rect(ui, r.x + 22, y - 26, r.w - 44, 1, 0, C_LINE);
-    rl_ui_text(ui, RL_FONT_SMALL, r.x + 22, y - 60, "LIVE", C_ACCENT);
-    for (int i = 0; i < n; i++) {
+    int start = wx + rotor + link + 48, each = (right - start - (n - 1) * 33) / n;
+    int sh = rl_ui_line_height(ui, RL_FONT_SMALL), ty = y0 + (TOP_H - sh) / 2 + 2, xr = right;
+    for (int i = n - 1; i >= 0; i--) {
         const rl_ui_line *l = &s->live[i];
-        int ly = y + i * 42;
-        if (l->dot) dot(ui, r.x + 24, ly + 11, l->dot);
-        int vw = rl_ui_text_width(ui, RL_FONT_SMALL, l->value);
-        if (vw > r.w / 2) vw = r.w / 2;
-        int rx = r.x + r.w - 20;
-        text_fit(ui, RL_FONT_SMALL, r.x + 52, ly, l->label, rx - vw - 12 - (r.x + 52), C_MUTED);
-        text_fit(ui, RL_FONT_SMALL, rx - vw, ly, l->value, vw, C_TEXT);
+        int lw = rl_ui_text_width(ui, RL_FONT_SMALL, l->label), vw = rl_ui_text_width(ui, RL_FONT_SMALL, l->value);
+        if (vw > each / 2) vw = each / 2;
+        int lead = l->dot ? 30 : 0;
+        if (lead + lw + 12 + vw > each) lw = each - lead - 12 - vw;
+        int lx = xr - vw - 12 - lw - lead;
+        if (l->dot) dot(ui, lx, ty + (sh - 20) / 2, l->dot);
+        text_fit(ui, RL_FONT_SMALL, lx + lead, ty, l->label, lw, C_MUTED);
+        text_fit(ui, RL_FONT_SMALL, xr - vw, ty, l->value, vw, C_TEXT);
+        xr = lx - 16;
+        if (i) { rl_ui_rect(ui, xr, y0 + 20, 1, TOP_H - 40, 0, C_LINE); xr -= 17; }
     }
 }
 
-static void draw_head(rl_ui *ui, const rl_ui_screen *s, pb c, int px, int pw) {
-    int y = c.y + PAD, tend = px + pw;
+/* the page's title line; y is the top of the title */
+static void draw_head(rl_ui *ui, const rl_ui_screen *s, int y, int px, int pw) {
+    int tend = px + pw;
+    y -= 34;
     if (s->head.note && *s->head.note) {
         int nw = rl_ui_text_width(ui, RL_FONT_STRONG, s->head.note) + 44, nh = 60;
         int nx = tend - nw, ny = y + 34 + (74 - nh) / 2;
-        rl_ui_rect(ui, nx, ny, nw, nh, nh / 2, s->head.note_failed ? C_FAIL : C_ACCENT);
+        cut_fill(ui, nx, ny, nw, nh, TILE_CUT, s->head.note_failed ? C_FAIL : C_ACCENT);
         rl_ui_text(ui, RL_FONT_STRONG, nx + 22, ny + (nh - 48) / 2 + 2, s->head.note, C_ACCENT_INK);
         tend = nx - 22;
     }
@@ -457,24 +634,27 @@ static void draw_head(rl_ui *ui, const rl_ui_screen *s, pb c, int px, int pw) {
         text_fit(ui, RL_FONT_SMALL, tend - sw, y + 54, s->head.status, sw, C_MUTED);
         tend -= sw + 22;
     }
-    text_fit(ui, RL_FONT_TITLE, px, y + 34, s->head.title, tend - px, C_TEXT);
+    text_fit(ui, RL_FONT_DISPLAY, px, y + 34, s->head.title, tend - px, C_TEXT);
     rl_ui_rect(ui, px, y + 115, pw, 1, 0, C_LINE);
+    rl_ui_rect(ui, px, y + 114, 96, 3, 0, C_ACCENT);
 }
 
 static void row_shell(rl_ui *ui, pb r, int focused, int danger) {
-    rl_ui_rect(ui, r.x, r.y, r.w, r.h, 18, focused ? C_PANE_SEL : C_PANE_TILE);
+    cut_fill(ui, r.x, r.y, r.w, r.h, TILE_CUT, focused ? C_PANE_SEL : C_PANE_TILE);
     if (focused) {
         uint32_t e = danger ? C_DANGER : C_ACCENT;
-        rl_ui_outline(ui, r.x, r.y, r.w, r.h, 18, 2, e);
-        rl_ui_rect(ui, r.x + 2, r.y + (r.h - 40) / 2, 5, 40, 3, e);
-    } else if (danger) {
-        rl_ui_outline(ui, r.x, r.y, r.w, r.h, 18, 1, 0x55ff6b6b);
+        cut_outline(ui, r.x, r.y, r.w, r.h, TILE_CUT, 2, e);
+        rl_ui_rect(ui, r.x, r.y + TILE_CUT, 6, r.h - TILE_CUT, 0, e);
+    } else {
+        if (danger) cut_outline(ui, r.x, r.y, r.w, r.h, TILE_CUT, 1, 0x55ff6b6b);
+        rl_ui_rect(ui, r.x, r.y + 24, 2, r.h - 48, 0, danger ? 0x55ff6b6bu : 0x30ffffffu);
     }
 }
 
 static void draw_hero(rl_ui *ui, const rl_ui_item *it, pb r) {
-    rl_ui_rect(ui, r.x, r.y, r.w, r.h, 20, C_PANE_TILE);
-    rl_ui_outline(ui, r.x, r.y, r.w, r.h, 20, 1, 0x18ffffff);
+    cut_fill(ui, r.x, r.y, r.w, r.h, 16, C_PANE_TILE);
+    cut_outline(ui, r.x, r.y, r.w, r.h, 16, 1, 0x18ffffff);
+    cut_accent(ui, r.x, r.y, r.w, r.h, 16, 3, C_ACCENT);
     int lx = r.x + 22, rx = r.x + r.w - 20;
     rl_icon(ui, it->icon, lx, r.y + 7, 28, it->level, it->dot);
     lx += 40;
@@ -484,7 +664,7 @@ static void draw_hero(rl_ui *ui, const rl_ui_item *it, pb r) {
         rx -= w + 10;
     }
     text_fit(ui, RL_FONT_SMALL, lx, r.y + 3, it->label, rx - lx, C_MUTED);
-    text_fit(ui, RL_FONT_TITLE, r.x + 22, r.y + 34, it->value ? it->value : "", r.w - 44, C_TEXT);
+    text_fit(ui, RL_FONT_DISPLAY, r.x + 22, r.y + 34, it->value ? it->value : "", r.w - 44, C_TEXT);
     if (it->detail) text_fit(ui, RL_FONT_SMALL, r.x + 22, r.y + r.h - 42, it->detail, r.w - 44, C_MUTED);
 }
 
@@ -510,13 +690,13 @@ static void draw_reading(rl_ui *ui, const rl_ui_item *it, pb r) {
 static void draw_alert(rl_ui *ui, const rl_ui_item *it, pb r, int focused) {
     uint32_t lc = C_DANGER;
     if (focused) {
-        rl_ui_rect(ui, r.x, r.y, r.w, r.h, 12, C_PANE_SEL);
+        rl_ui_rect(ui, r.x, r.y, r.w, r.h, 4, C_PANE_SEL);
         rl_ui_rect(ui, r.x + 2, r.y + 3, 4, r.h - 6, 2, lc);
     }
     int bw = chip_width(ui, "ERR", r.w);
     chip(ui, r.x + 12, r.y + (r.h - 34) / 2, bw, "ERR", lc, C_PANE_CHIP);
-    int cx = rl_ui_text_width(ui, RL_FONT_TITLE, "›"), tx = r.x + r.w - 12 - cx;
-    rl_ui_text(ui, RL_FONT_TITLE, tx, r.y + (r.h - 74) / 2, "›", focused ? C_ACCENT : C_MUTED);
+    int cx = rl_ui_text_width(ui, RL_FONT_DISPLAY, "›"), tx = r.x + r.w - 12 - cx;
+    rl_ui_text(ui, RL_FONT_DISPLAY, tx, r.y + (r.h - rl_ui_line_height(ui, RL_FONT_DISPLAY)) / 2, "›", focused ? C_ACCENT : C_MUTED);
     int tw = it->value ? rl_ui_text_width(ui, RL_FONT_SMALL, it->value) : 0;
     if (it->value) rl_ui_text(ui, RL_FONT_SMALL, tx - 14 - tw, r.y + (r.h - 37) / 2 + 1, it->value, 0xff818a98u);
     int lx = r.x + 12 + bw + 12;
@@ -527,12 +707,12 @@ static void draw_log(rl_ui *ui, const rl_ui_item *it, pb r, int focused) {
     int lvl = it->level;
     uint32_t lc = lvl == 2 ? C_DANGER : lvl == 1 ? RL_UI_DOT_AMBER : 0xff4f5866u;
     uint32_t tc = lvl == 2 ? 0xffffb4b4u : lvl == 1 ? 0xffffd98au : 0xffc9ced5u;
-    if (lvl) rl_ui_rect(ui, r.x, r.y + 1, r.w, r.h - 2, 8, lvl == 2 ? 0x30e5484du : 0x22ffb020u);
-    if (focused) rl_ui_outline(ui, r.x, r.y + 1, r.w, r.h - 2, 8, 2, C_ACCENT);
+    if (lvl) rl_ui_rect(ui, r.x, r.y + 1, r.w, r.h - 2, 3, lvl == 2 ? 0x30e5484du : 0x22ffb020u);
+    if (focused) rl_ui_outline(ui, r.x, r.y + 1, r.w, r.h - 2, 3, 2, C_ACCENT);
     int mh = rl_ui_line_height(ui, RL_FONT_MONO), ty = r.y + (r.h - mh) / 2 + 1;
     const char *tag = lvl == 2 ? "ERR" : lvl == 1 ? "WRN" : "INF";
     int bw = rl_ui_text_width(ui, RL_FONT_MONO, tag) + 16;
-    rl_ui_rect(ui, r.x + 10, r.y + 6, bw, r.h - 12, 6, lc);
+    rl_ui_rect(ui, r.x + 10, r.y + 6, bw, r.h - 12, 3, lc);
     rl_ui_text(ui, RL_FONT_MONO, r.x + 18, ty, tag, lvl ? C_ACCENT_INK : C_TEXT);
     int tx = r.x + 10 + bw + 14;
     if (it->value && *it->value) {
@@ -544,8 +724,12 @@ static void draw_log(rl_ui *ui, const rl_ui_item *it, pb r, int focused) {
 
 static void pane_row(rl_ui *ui, const rl_ui_item *it, pb r, int focused) {
     if (it->kind == RL_ITEM_HEADER) {
-        int sh = rl_ui_line_height(ui, RL_FONT_SMALL), w = text_fit(ui, RL_FONT_SMALL, r.x, r.y + 2, it->label, r.w, C_ACCENT);
-        rl_ui_rect(ui, r.x + w + 18, r.y + 2 + sh / 2, r.w - w - 18, 1, 0, C_LINE);
+        char name[160];
+        capitals(name, sizeof name, it->label);
+        int sh = rl_ui_line_height(ui, RL_FONT_LABEL), ty = r.y + (r.h - sh) / 2 + 1;
+        rl_ui_rect(ui, r.x, ty + sh / 2 - 5, 10, 10, 2, C_ACCENT);
+        int w = 20 + text_fit(ui, RL_FONT_LABEL, r.x + 20, ty, name, r.w - 20, C_ACCENT);
+        rl_ui_rect(ui, r.x + w + 18, ty + sh / 2, r.w - w - 18, 1, 0, C_LINE);
         return;
     }
     if (it->kind == RL_ITEM_NOTE) {
@@ -574,7 +758,7 @@ static void pane_row(rl_ui *ui, const rl_ui_item *it, pb r, int focused) {
         int ch = lh + 12, cy = r.y + (r.h - ch) / 2, vy = r.y + (r.h - lh) / 2 + 2;
         vw = aw + 16 + cw + 16 + aw;
         rl_ui_text(ui, RL_FONT_STRONG, rx - vw, vy, "‹", focused ? C_ACCENT : C_MUTED);
-        rl_ui_rect(ui, rx - aw - 16 - cw, cy, cw, ch, ch / 2, C_PANE_CHIP);
+        rl_ui_rect(ui, rx - aw - 16 - cw, cy, cw, ch, 6, C_PANE_CHIP);
         text_fit(ui, RL_FONT_STRONG, rx - aw - 16 - cw + 22, vy, it->value ? it->value : "", cw - 44, focused ? C_ACCENT : C_TEXT);
         rl_ui_text(ui, RL_FONT_STRONG, rx - aw, vy, "›", focused ? C_ACCENT : C_MUTED);
         break;
@@ -584,8 +768,8 @@ static void pane_row(rl_ui *ui, const rl_ui_item *it, pb r, int focused) {
         int cw = tw + 70, ch = lh + 14, max = r.w / 2;
         if (cw > max) { tw -= cw - max; cw = max; }
         int cx = rx - cw, cy = r.y + (r.h - ch) / 2, vy = r.y + (r.h - lh) / 2 + 2;
-        rl_ui_rect(ui, cx, cy, cw, ch, 14, C_PANE_CHIP);
-        rl_ui_outline(ui, cx, cy, cw, ch, 14, 2, focused ? C_ACCENT : C_MUTED);
+        cut_fill(ui, cx, cy, cw, ch, 8, C_PANE_CHIP);
+        cut_outline(ui, cx, cy, cw, ch, 8, 2, focused ? C_ACCENT : C_MUTED);
         text_fit(ui, RL_FONT_STRONG, cx + 22, vy, it->value ? it->value : "", tw, focused ? C_ACCENT : C_TEXT);
         int tx = cx + cw - 24 - 18, ty = cy + ch / 2 - 4;
         for (int k = 0; k < 9; k++) rl_ui_rect(ui, tx + k, ty + k, 18 - 2 * k, 1, 0, focused ? C_ACCENT : C_MUTED);
@@ -593,13 +777,16 @@ static void pane_row(rl_ui *ui, const rl_ui_item *it, pb r, int focused) {
         break;
     }
     case RL_ITEM_SLIDER: {
-        int bw = 280, sbh = 12, bx = rx - bw, by = r.y + (r.h - sbh) / 2;
+        int bw = 280, sbh = 10, bx = rx - bw, by = r.y + (r.h - sbh) / 2;
         int64_t span = (int64_t)it->max - it->min;
         int p = it->pos < it->min ? it->min : it->pos > it->max ? it->max : it->pos;
         int fill = span > 0 ? (int)(((int64_t)p - it->min) * bw / span) : 0;
-        rl_ui_rect(ui, bx, by, bw, sbh, sbh / 2, C_OFF);
-        if (fill > 0) rl_ui_rect(ui, bx, by, fill, sbh, sbh / 2, C_ACCENT);
-        rl_ui_rect(ui, bx + fill - 16, by + sbh / 2 - 16, 32, 32, 16, focused ? C_ACCENT : 0xffc9ced5u);
+        for (int k = 0; k <= 10; k++)
+            rl_ui_rect(ui, bx + k * (bw - 2) / 10, by + sbh + 6, 2, k % 5 ? 6 : 12, 0, 0x40ffffffu);
+        rl_ui_rect(ui, bx, by, bw, sbh, 2, C_OFF);
+        if (fill > 0) rl_ui_rect(ui, bx, by, fill, sbh, 2, C_ACCENT);
+        rl_ui_rect(ui, bx + fill - 7, by + sbh / 2 - 20, 14, 40, 3, focused ? C_ACCENT : 0xffc9ced5u);
+        rl_ui_rect(ui, bx + fill - 1, by + sbh / 2 - 10, 2, 20, 0, C_ACCENT_INK);
         const char *v = it->value ? it->value : "";
         int tw = rl_ui_text_width(ui, RL_FONT_BODY, v), max = (r.w - bw - 80) / 2;
         if (tw > max) tw = max;
@@ -608,8 +795,8 @@ static void pane_row(rl_ui *ui, const rl_ui_item *it, pb r, int focused) {
         break;
     }
     case RL_ITEM_SUBMENU: {
-        int tl = rl_ui_line_height(ui, RL_FONT_TITLE), cw = rl_ui_text_width(ui, RL_FONT_TITLE, "›");
-        rl_ui_text(ui, RL_FONT_TITLE, rx - cw, r.y + (r.h - tl) / 2, "›", focused ? C_ACCENT : C_MUTED);
+        int tl = rl_ui_line_height(ui, RL_FONT_DISPLAY), cw = rl_ui_text_width(ui, RL_FONT_DISPLAY, "›");
+        rl_ui_text(ui, RL_FONT_DISPLAY, rx - cw, r.y + (r.h - tl) / 2, "›", focused ? C_ACCENT : C_MUTED);
         vw = cw;
         if (it->value && *it->value) {
             int tw = rl_ui_text_width(ui, RL_FONT_BODY, it->value), max = r.w / 2 - cw;
@@ -642,11 +829,9 @@ static void draw_bar(rl_ui *ui, const rl_ui_item *it, pb r, int focused) {
     uint32_t bg = !dirty ? C_PANE_TILE : focused ? C_ACCENT : C_ACCENT_DEEP;
     uint32_t fg = !dirty ? C_MUTED : focused ? C_ACCENT_INK : C_ACCENT;
     int lh = rl_ui_line_height(ui, RL_FONT_STRONG);
-    rl_ui_rect(ui, r.x, r.y, r.w, r.h, 20, bg);
-    rl_ui_outline(ui, r.x, r.y, r.w, r.h, 20, 2, dirty ? C_ACCENT : C_LINE);
-    if (focused) {
-        rl_ui_outline(ui, r.x - 3, r.y - 3, r.w + 6, r.h + 6, 23, 3, C_ACCENT);
-    }
+    cut_fill(ui, r.x, r.y, r.w, r.h, 14, bg);
+    cut_outline(ui, r.x, r.y, r.w, r.h, 14, 2, dirty ? C_ACCENT : C_LINE);
+    if (focused) brackets(ui, r.x - 6, r.y - 6, r.w + 12, r.h + 12, 28, 3, C_ACCENT);
     dot(ui, r.x + 26, r.y + (r.h - 20) / 2, dirty ? (focused ? C_ACCENT_INK : C_ACCENT) : C_MUTED);
     int lw = rl_ui_text(ui, RL_FONT_STRONG, r.x + 56, r.y + (r.h - lh) / 2 + 2, it->label, fg);
     int vw = rl_ui_text_width(ui, RL_FONT_STRONG, it->value);
@@ -746,8 +931,8 @@ static const char *pane_keys(const rl_ui_item *it) {
 /* Keycaps use drawn arrows because the font atlases do not contain arrow glyphs. */
 static int hint_key(rl_ui *ui, int x, int y, const char *name, int dir) {
     int h = 30, w = dir ? 30 : rl_ui_text_width(ui, RL_FONT_SMALL, name) + 12;
-    rl_ui_rect(ui, x, y, w, h, 5, C_PANE_CHIP);
-    rl_ui_outline(ui, x, y, w, h, 5, 1, C_MUTED);
+    rl_ui_rect(ui, x, y, w, h, 3, C_PANE_CHIP);
+    rl_ui_outline(ui, x, y, w, h, 3, 1, C_MUTED);
     if (dir) {
         int cx = x + w / 2, cy = y + h / 2;
         if (dir == RL_UI_UP || dir == RL_UI_DOWN) {
@@ -824,9 +1009,9 @@ static void draw_strip(rl_ui *ui, const rl_ui_item *items, int n, pb r, int sel,
     for (int i = 0; i < n; i++) {
         int w = strip_pill_w(ui, &items[i]);
         if (space < natural) w = (int)((int64_t)w * space / natural);
-        rl_ui_rect(ui, x, y, w, h, h / 2, C_PANE_CHIP);
-        if (i == sel && focus) rl_ui_outline(ui, x + 2, y + 2, w - 4, h - 4, h / 2 - 2, 2, C_ACCENT);
-        else rl_ui_outline(ui, x, y, w, h, h / 2, 1, C_LINE);
+        cut_fill(ui, x, y, w, h, 8, C_PANE_CHIP);
+        if (i == sel && focus) cut_outline(ui, x + 2, y + 2, w - 4, h - 4, 7, 2, C_ACCENT);
+        else cut_outline(ui, x, y, w, h, 8, 1, C_LINE);
         text_fit(ui, RL_FONT_SMALL, x + 16, y + (h - sh) / 2 + 2, items[i].label ? items[i].label : "", w - 52, C_TEXT);
         int tx = x + w - 24, ty = y + h / 2 - 4;
         for (int j = 0; j < 9; j++) rl_ui_rect(ui, tx + j, ty + j, 18 - 2 * j, 1, 0, C_TEXT);
@@ -866,40 +1051,35 @@ void rl_ui_pane(rl_ui *ui, const rl_ui_screen *s) {
     pane_text(s);
 #endif
     memset(ui->px, 0, (size_t)RL_UI_W * RL_UI_H * 4);
-    rl_ui_rect(ui, c.x, c.y, c.w, c.h, 40, C_CARD);
-    rl_ui_outline(ui, c.x, c.y, c.w, c.h, 40, 2, C_CARD_EDGE);
-    pb rail = { c.x + PAD, c.y + PAD, RAIL_W, c.h - 2 * PAD };
+    console_card(ui, c.x, c.y, c.w, c.h);
+    int body = c.y + 14 + TOP_H + 18, keys = c.y + c.h - FOOT_H;
+    pb rail = { c.x + PAD, body, RAIL_W, keys - 14 - body };
     int px = rail.x + rail.w + PANE_GAP;
     int pw = c.x + c.w - PAD - px;
-    int top = c.y + PAD + 125;
-    int hints_y = c.y + c.h - PAD - 37;
+    int title_y = body - 4;
+    int top = title_y + 91;
     int bar_index = s->n && s->items[s->n - 1].kind == RL_ITEM_BAR ? s->n - 1 : -1;
-    int bar_y = hints_y - 12 - P_BAR;
-    int foot = bar_index >= 0 ? bar_y - 12 : hints_y - 12;
+    int bar_y = keys - 14 - P_BAR;
+    int foot = bar_index >= 0 ? bar_y - 12 : keys - 14;
     int rows = bar_index >= 0 ? bar_index : s->n;
     int pin = s->pinned > 0 && s->pinned <= rows ? s->pinned : 0, pin_h = 0;
     for (int i = rows - pin; i < rows; i++) pin_h += item_h(&s->items[i]) + (i + 1 < rows ? item_gap(&s->items[i]) : 0);
     /* contract limits.settings_strings (6) keeps a console page's strings and header (272 px) under this
-     * half of the pane even with an Apply bar (309 px) */
+     * half of the pane even with an Apply bar (282 px in the popup card) */
     if (pin_h > (foot - top) / 2) pin = pin_h = 0;
     int pin_y = foot - pin_h;
     int bottom = pin ? pin_y - 12 : foot;
 
-    rl_ui_rect(ui, rail.x, rail.y, rail.w, rail.h, 28, C_RAIL);
-    rl_ui_outline(ui, rail.x, rail.y, rail.w, rail.h, 28, 1, C_LINE);
-    int bx = rail.x + 22, by = rail.y + 18;
-    brand_logo(ui, bx, by + 3, rl_logo_small, RL_LOGO_SMALL_W, RL_LOGO_SMALL_H);
-    /* the wordmark as in docs/assets/ROTORLINK_Logo_dark.png: ROTOR white, LINK blue */
-    int rotor = rl_ui_text(ui, RL_FONT_STRONG, bx + 64, by - 2, "ROTOR", C_TEXT);
-    rl_ui_text(ui, RL_FONT_STRONG, bx + 64 + rotor, by - 2, "LINK", C_LINK);
-    rl_ui_rect(ui, rail.x + 22, rail.y + 74, rail.w - 44, 1, 0, C_LINE);
+    draw_status_bar(ui, s, c);
+    cut_fill(ui, rail.x, rail.y, rail.w, rail.h, 18, C_RAIL);
+    cut_outline(ui, rail.x, rail.y, rail.w, rail.h, 18, 1, C_LINE);
     for (int i = 0; i < s->ntabs && i < 8; i++) {
-        pb t = { rail.x + 12, rail.y + 92 + i * (TAB_H + TAB_GAP), rail.w - 24, TAB_H };
+        pb t = { rail.x + 10, rail.y + 12 + i * (TAB_H + TAB_GAP), rail.w - 20, TAB_H };
+        if (t.y + t.h > rail.y + rail.h - 8) break;
         draw_tab(ui, &s->tabs[i], t, i == s->tab, s->focus == 0, s->dim_rail);
     }
-    draw_live(ui, s, rail);
 
-    draw_head(ui, s, c, px, pw);
+    draw_head(ui, s, title_y, px, pw);
     ui->row_box_ok = 0;
     int n = rows - pin;
     int sel = s->focus ? s->sel : -1;
@@ -978,7 +1158,9 @@ void rl_ui_pane(rl_ui *ui, const rl_ui_screen *s) {
         if (k && s->hint && *s->hint) snprintf(line, sizeof line, "%s   ·   %s", k, s->hint);
         else snprintf(line, sizeof line, "%s", k ? k : s->hint ? s->hint : "");
     }
-    hint_line(ui, px, hints_y, pw, line);
+    rl_ui_rect(ui, c.x + PAD, keys, c.w - 2 * PAD, 1, 0, C_LINE);
+    /* clear of the card's corner marks (44 px arms from 8 px in) */
+    hint_line(ui, c.x + 66, keys + (FOOT_H - 16 - rl_ui_line_height(ui, RL_FONT_SMALL)) / 2 + 1, c.w - 132, line);
 }
 
 /* ---- the overlays ------------------------------------------------------- */
@@ -990,7 +1172,7 @@ static void restore(rl_ui *ui, const uint32_t *save, pb r) {
 
 static void scrim(rl_ui *ui) {
     pb c = cbox(ui);
-    rl_ui_rect(ui, c.x, c.y, c.w, c.h, 40, C_SCRIM);
+    cut_fill(ui, c.x, c.y, c.w, c.h, FRAME_CUT, C_SCRIM);
 }
 
 static int wrap_lines(rl_ui *ui, int font, const char *text, int max_w, char out[3][160], int *n) {
@@ -1031,23 +1213,29 @@ int rl_ui_dialog(rl_ui *ui, const char *title, const char *text, const char *ok,
     int focus = danger ? 1 : 0;
     for (;;) {
         restore(ui, base, box);
-        rl_ui_rect(ui, x, y, w, h, 32, C_CARD);
-        rl_ui_outline(ui, x, y, w, h, 32, 2, danger ? 0x99ff6b6bu : C_CARD_EDGE);
-        rl_ui_text(ui, RL_FONT_STRONG, x + 40, y + 30, title, C_TEXT);
+        uint32_t tone = danger ? C_DANGER : C_ACCENT;
+        cut_fill(ui, x, y, w, h, CARD_CUT, C_CARD);
+        cut_outline(ui, x, y, w, h, CARD_CUT, 2, danger ? 0x99ff6b6bu : C_CARD_EDGE);
+        cut_accent(ui, x, y, w, h, CARD_CUT, 3, tone);
+        /* the title in the display face while it fits, as page titles are; else the body's bold */
+        int big = rl_ui_text_width(ui, RL_FONT_DISPLAY, title) <= w - 80;
+        rl_ui_text(ui, big ? RL_FONT_DISPLAY : RL_FONT_STRONG, x + 40, big ? y + 16 : y + 44, title, C_TEXT);
+        rl_ui_rect(ui, x + 40, y + 108, w - 80, 1, 0, C_LINE);
+        rl_ui_rect(ui, x + 40, y + 107, 96, 3, 0, tone);
         if (text) {
             char lines[3][160];
             int nl = 0;
             wrap_lines(ui, RL_FONT_BODY, text, w - 80, lines, &nl);
-            for (int i = 0; i < nl; i++) rl_ui_text(ui, RL_FONT_BODY, x + 40, y + 92 + i * 48, lines[i], C_MUTED);
+            for (int i = 0; i < nl; i++) rl_ui_text(ui, RL_FONT_BODY, x + 40, y + 126 + i * 48, lines[i], C_MUTED);
         }
         int bw = (w - 3 * 28) / 2, by = y + h - 40 - 84, bh = 84;
         int bxx[2] = { x + 28, x + 28 + bw + 28 };
         const char *labels[2] = { ok, alt ? alt : "Cancel" };
         for (int i = 0; i < 2; i++) {
             int sel = i == focus;
-            uint32_t fill = i == 0 ? (danger ? C_DANGER : C_ACCENT) : 0;
-            if (sel) rl_ui_rect(ui, bxx[i], by, bw, bh, bh / 2, fill ? fill : C_ACCENT_DEEP);
-            rl_ui_outline(ui, bxx[i], by, bw, bh, bh / 2, sel ? 3 : 2, i == 0 ? (danger ? C_DANGER : C_ACCENT) : C_MUTED);
+            uint32_t fill = i == 0 ? tone : 0;
+            if (sel) cut_fill(ui, bxx[i], by, bw, bh, 16, fill ? fill : C_ACCENT_DEEP);
+            cut_outline(ui, bxx[i], by, bw, bh, 16, sel ? 3 : 2, i == 0 ? tone : C_MUTED);
             int lw = rl_ui_text_width(ui, RL_FONT_STRONG, labels[i]);
             uint32_t ink = !sel ? (i == 0 ? (danger ? C_DANGER : C_ACCENT) : C_TEXT)
                                : fill ? (danger ? 0xffffffffu : C_ACCENT_INK) : C_ACCENT;
@@ -1138,10 +1326,12 @@ int rl_ui_detail(rl_ui *ui, const char *title, const char *text, int level) {
     int first = 0;
     for (;;) {
         restore(ui, base, box);
-        rl_ui_rect(ui, x, y, w, h, 32, C_CARD);
-        rl_ui_outline(ui, x, y, w, h, 32, 2, level == 2 ? 0x99ff6b6bu : C_CARD_EDGE);
+        cut_fill(ui, x, y, w, h, CARD_CUT, C_CARD);
+        cut_outline(ui, x, y, w, h, CARD_CUT, 2, level == 2 ? 0x99ff6b6bu : C_CARD_EDGE);
+        cut_accent(ui, x, y, w, h, CARD_CUT, 3, level == 2 ? C_DANGER : C_ACCENT);
         text_fit(ui, RL_FONT_STRONG, x + pad, y + 30, title, w - 2 * pad, tc);
         rl_ui_rect(ui, x + pad, y + 92, w - 2 * pad, 1, 0, C_LINE);
+        rl_ui_rect(ui, x + pad, y + 91, 96, 3, 0, level == 2 ? C_DANGER : level == 1 ? RL_UI_DOT_AMBER : C_ACCENT);
         for (int i = 0; i < vis && first + i < n; i++) {
             char buf[256];
             int k = len[first + i] < 255 ? len[first + i] : 255;
@@ -1193,14 +1383,20 @@ int rl_ui_dropdown(rl_ui *ui, const char *title, const char *const *options, int
         if (sel < start) start = sel;
         if (sel >= start + vis) start = sel - vis + 1;
         restore(ui, base, box);
-        rl_ui_rect(ui, x, y, w, h, 24, C_CARD);
-        rl_ui_outline(ui, x, y, w, h, 24, 2, C_CARD_EDGE);
-        text_fit(ui, RL_FONT_SMALL, x + 22, y + 12, title, w - 44, C_ACCENT);
+        cut_fill(ui, x, y, w, h, 22, C_CARD);
+        cut_outline(ui, x, y, w, h, 22, 2, C_CARD_EDGE);
+        cut_accent(ui, x, y, w, h, 22, 3, C_ACCENT);
+        /* the setting's name in the tabs' small capitals, if they fit; else as written */
+        char caps[64];
+        capitals(caps, sizeof caps, title);
+        int label = rl_ui_text_width(ui, RL_FONT_LABEL, caps) <= w - 64;
+        text_fit(ui, label ? RL_FONT_LABEL : RL_FONT_SMALL, x + 32, y + (label ? 14 : 12), label ? caps : title, w - 64, C_ACCENT);
         for (int j = 0; j < vis && start + j < n; j++) {
             int i = start + j, oy = y + 16 + 37 + j * rowh;
             if (i == sel) {
-                rl_ui_rect(ui, x + 12, oy, w - 24, rowh - 6, 14, C_PANE_SEL);
-                rl_ui_outline(ui, x + 12, oy, w - 24, rowh - 6, 14, 2, C_ACCENT);
+                cut_fill(ui, x + 12, oy, w - 24, rowh - 6, 10, C_PANE_SEL);
+                cut_outline(ui, x + 12, oy, w - 24, rowh - 6, 10, 2, C_ACCENT);
+                rl_ui_rect(ui, x + 12, oy + 10, 6, rowh - 26, 0, C_ACCENT);
             }
             text_fit(ui, RL_FONT_STRONG, x + 32, oy + (rowh - 6 - 48) / 2 + 2, options[i], w - 100,
                      i == current ? C_ACCENT : C_TEXT);

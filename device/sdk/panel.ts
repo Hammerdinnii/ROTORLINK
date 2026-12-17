@@ -8,6 +8,16 @@ export interface PanelManifest {
   data?: Record<string, { label: string; accept: string; max_kb: number }>;
 }
 
+/** A screen share the app opened for the panel: its frames in order, until the share ends. */
+export interface PanelCapture {
+  frames: ReadableStream<VideoFrame>;
+  frameRate: number | null;     // the capture's frame-rate setting
+  width: number | null;
+  height: number | null;
+  timeOrigin: number;           // the app's performance.timeOrigin (frame timestamps come from the app's page)
+  close(): Promise<void>;
+}
+
 export interface PanelClient {
   manifest: PanelManifest;
   asset(path: string): Promise<Uint8Array>;
@@ -29,11 +39,48 @@ export interface PanelClient {
     recv(): Promise<Uint8Array>;
     close(): Promise<void>;
   };
+  /** The browser asks the user for a screen or window (its picker); one share at a time. */
+  capture: {
+    open(options: { fps: number; width: number; height: number }): Promise<PanelCapture>;
+  };
   close(): void;
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
+
+/** The app's capture port as a stream: one "pull" for each frame wanted, so frames arrive only as
+ * fast as they are read; it ends with "end". */
+function captureFrames(port: MessagePort): ReadableStream<VideoFrame> {
+  let arrived: (() => void) | null = null;
+  let ended = false;
+  return new ReadableStream<VideoFrame>({
+    start(controller) {
+      port.onmessage = (event: MessageEvent<unknown>) => {
+        const message = event.data;
+        if (!record(message)) return;
+        if (ended) { if (message.image instanceof ImageBitmap) message.image.close(); return; }
+        if (message.type === "frame" && message.image instanceof ImageBitmap && typeof message.timestamp === "number") {
+          try { controller.enqueue(new VideoFrame(message.image, { timestamp: message.timestamp })); }
+          catch (error) { ended = true; controller.error(error); port.close(); }
+          finally { message.image.close(); }
+        } else if (message.type === "end") {
+          ended = true;
+          controller.close();
+          port.close();
+        } else return;
+        arrived?.(); arrived = null;
+      };
+      port.start();
+    },
+    pull: () => new Promise<void>((resolve) => {
+      if (ended) return resolve();
+      arrived = resolve;
+      port.postMessage({ type: "pull" });
+    }),
+    cancel: () => { ended = true; port.close(); },
+  }, { highWaterMark: 1 });
+}
 
 /** Connect from the panel's sandbox; the host validates requests. */
 export function connectPanel(): Promise<PanelClient> {
@@ -165,6 +212,25 @@ export function connectPanel(): Promise<PanelClient> {
           send: (data) => sendBytes("video.send", data),
           recv: () => bytes("video.recv"),
           close: () => done("video.close"),
+        },
+        capture: {
+          open: async ({ fps, width, height }) => {
+            let value: unknown;
+            try { value = await request("capture.open", { fps, width, height }); }
+            catch (error) {
+              if (error instanceof Error && error.message === "unknown panel operation")
+                throw new Error("this version of the app can't share a screen with panels: reload the page");
+              throw error;
+            }
+            if (!record(value) || !(value.frames instanceof MessagePort) || typeof value.timeOrigin !== "number")
+              throw new Error("invalid panel capture response");
+            const size = (item: unknown) => typeof item === "number" && Number.isFinite(item) ? item : null;
+            return {
+              frames: captureFrames(value.frames), frameRate: size(value.frameRate),
+              width: size(value.width), height: size(value.height), timeOrigin: value.timeOrigin,
+              close: () => done("capture.close"),
+            };
+          },
         },
         close,
       });

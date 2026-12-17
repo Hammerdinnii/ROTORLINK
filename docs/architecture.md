@@ -480,7 +480,7 @@ It opens on the rail at the last category. Up/Down stop at the ends. Right or OK
 that has a row to select (Home without errors has none); Left or Back returns to the rail; Back
 on the rail closes. The Mods list is in name order; a row only opens its page (Right or OK); on the page Left/Right
 adjust a field or flip the switch, and Back returns to the list.
-The rail's LIVE footer shows the mods that declare a `footer`. The host writes the
+The status bar's live lines show the mods that declare a `footer`. The host writes the
 settings schema into the installed version (`settings`). A setting marked `"live"` in `mod.json`
 is saved to `config/<id>.conf` as it changes and its mod notices the change itself, so a choice
 (a sound, a background, an OSD font) is heard or seen at once. The others are staged until Back or

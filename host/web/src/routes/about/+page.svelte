@@ -9,15 +9,15 @@
     <span class="eyebrow">About · {VERSION}</span>
     <h1>About ROTORLINK</h1>
     <p>
-      A mod platform for the DJI Goggles 3: it installs small modules next to the stock software,
-      starts them, and gives the goggles back their stock state when asked.
+      Mods for DJI Goggles 3: ROTORLINK installs small modules beside the stock software, starts
+      them, and puts the goggles back to stock whenever you ask.
     </p>
   </div>
 </header>
 
-<div class="wrap doc">
+<div class="wrap"><div class="plate doc">
   <section>
-    <h2>Copyright</h2>
+    <h2><span class="n">01</span>Copyright</h2>
     <div class="body">
       <p>Copyright (C) 2026 Hammerdinnii and ROTORLINK contributors.</p>
       <!-- toolya's attribution must stay here word for word (its AGPL section 7(b) term, see NOTICE) -->
@@ -33,7 +33,7 @@
   </section>
 
   <section>
-    <h2>License</h2>
+    <h2><span class="n">02</span>License</h2>
     <div class="body">
       <p>
         ROTORLINK is free software: you can redistribute it and/or modify it under the terms of the GNU
@@ -45,7 +45,7 @@
   </section>
 
   <section>
-    <h2>Source code</h2>
+    <h2><span class="n">03</span>Source code</h2>
     <div class="body">
       <p>{#if SOURCE_URL}<a href={SOURCE_URL}>{SOURCE_URL}</a>{:else}Published with every release of this site{/if}.</p>
       <p class="small muted">Questions and bug reports: <a href="{REPO_URL}/issues">GitHub issues</a>.</p>
@@ -53,21 +53,25 @@
   </section>
 
   <section>
-    <h2>Trademarks</h2>
+    <h2><span class="n">04</span>Trademarks</h2>
     <div class="body">
       <p class="muted">Not affiliated with, authorized, or endorsed by DJI. DJI, Goggles 3, and related
         product names are trademarks of SZ DJI Technology Co., Ltd.</p>
     </div>
   </section>
-</div>
+</div></div>
 
 <style>
-  /* each section a row: its name on the left, as a label, the text on the right */
-  .doc { display: grid; padding-top: 12px; }
-  section { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px 40px; padding-block: 28px; border-bottom: 1px solid var(--line); }
-  section h2 { font-size: 13px; font-weight: 600; font-stretch: 118%; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); padding-top: 4px; }
+  /* a data sheet: each section a numbered row, its name on the left, the text on the right */
+  .wrap > .doc { --cut: 24px; display: grid; padding: 4px 32px; margin-top: 32px; }
+  section { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 12px 40px; padding-block: 28px; }
+  section + section { border-top: 1px solid var(--line); }
+  section h2 { display: flex; gap: 14px; align-items: baseline; font-size: 13px; font-weight: 600; font-stretch: 118%; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--muted); padding-top: 4px; }
+  .n { font: 400 22px/1 var(--f-display); font-stretch: 120%; letter-spacing: 0; color: var(--accent); }
   .body { display: grid; gap: 12px; max-width: 70ch; }
   @media (max-width: 700px) {
+    .wrap > .doc { padding: 0 20px; margin-top: 20px; }
     section { grid-template-columns: 1fr; padding-block: 22px; }
   }
 </style>

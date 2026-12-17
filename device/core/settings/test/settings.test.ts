@@ -132,7 +132,7 @@ function notePixels(ppm: string) {
   const b = readFileSync(ppm);
   const off = b.length - 1920 * 1080 * 3;
   let n = 0;
-  for (let y = 136; y < 206; y++)
+  for (let y = 180; y < 250; y++)
     for (let x = 1300; x < 1554; x++) {
       const i = off + (y * 1920 + x) * 3;
       if (b[i] === 0x3a && b[i + 1] === 0xb6 && b[i + 2] === 0xff) n++;
@@ -166,7 +166,7 @@ test("the note goes when its time is up, without a key; page, selection and valu
   assert.equal(notePixels(join(dir, "f-09.ppm")), 0, "gone after the timeout");
   const before = readFileSync(join(dir, "f-08.ppm")), after = readFileSync(join(dir, "f-09.ppm"));
   const off = before.length - 1920 * 1080 * 3, row = 1920 * 3;
-  assert.ok(before.subarray(off + 230 * row).equals(after.subarray(off + 230 * row)), "the same page below the title line");
+  assert.ok(before.subarray(off + 274 * row).equals(after.subarray(off + 274 * row)), "the same page below the title line");
 });
 
 test("an Apply that cannot be saved shows Not applied in red", () => {
@@ -178,7 +178,7 @@ test("an Apply that cannot be saved shows Not applied in red", () => {
   assert.equal(notePixels(join(dir, "f-08.ppm")), 0, "not the accent");
   const px = pixels(join(dir, "f-08.ppm"));
   let red = 0;
-  for (let y = 136; y < 206; y++) for (let x = 1300; x < 1554; x++) if (px(x, y).join() === "229,83,75") red++;
+  for (let y = 180; y < 250; y++) for (let x = 1300; x < 1554; x++) if (px(x, y).join() === "229,83,75") red++;
   assert.ok(red > 1000, "a red pill");
 });
 
@@ -190,12 +190,12 @@ test("a long title ends before the note and inside the pane", () => {
   const bright = ([red, green, blue]: number[]) => red >= 0xc0 && green >= 0xc0 && blue >= 0xc0;
   const noted = pixels(join(dir, "f-08.ppm"));
   let pill = 1554;
-  for (let x = 900; x < 1554; x++) if (noted(x, 168).join() === "58,182,255") { pill = x; break; }
+  for (let x = 900; x < 1554; x++) if (noted(x, 212).join() === "58,182,255") { pill = x; break; }
   assert.ok(pill < 1500, "the note is there");
-  for (let y = 128; y < 206; y++)
+  for (let y = 172; y < 250; y++)
     for (let x = pill - 20; x < pill; x++) assert.ok(!bright(noted(x, y)), `title at ${x},${y}, the note starts at ${pill}`);
   const plain = pixels(join(dir, "f-09.ppm"));
-  for (let y = 128; y < 206; y++)
+  for (let y = 172; y < 250; y++)
     for (let x = 1554; x < 1920; x++) assert.ok(!bright(plain(x, y)), `title at ${x},${y}, past the pane`);
 });
 
@@ -334,7 +334,7 @@ test("System: groups actions and shows a distinct icon for each", () => {
   assert.equal(new Set(actionIcons.map((i) => i.icon)).size, 4);
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(r, SYSTEM, join(dir, "f-%02d.ppm"));
-  assert.ok(count(lastFrame(dir, "f-"), 716, 361, 744, 389, [0xff, 0x6b, 0x6b]) > 0, "reboot icon is visible");
+  assert.ok(count(lastFrame(dir, "f-"), 568, 405, 596, 433, [0xff, 0x6b, 0x6b]) > 0, "reboot icon is visible");
 });
 
 test("Power off asks first, then requests power-off from the running session", async () => {
@@ -925,12 +925,13 @@ test("navigation hints render keycaps on the rail, settings page and dropdown", 
   });
   run(root(undefined, bundle(picker)), `${RAIL},OK,OK,BACK,BACK,BACK,BACK`, join(dir, "f-%02d.ppm"));
   const chip = [0x1c, 0x24, 0x30];
-  assert.ok(count(join(dir, "f-01.ppm"), 690, 947, 800, 984, chip) > 500, "rail arrow keycaps");
-  assert.ok(count(join(dir, "f-04.ppm"), 690, 947, 800, 984, chip) > 500, "settings arrow keycaps");
-  assert.ok(count(join(dir, "f-05.ppm"), 1056, 851, 1119, 881, chip) > 500, "dropdown arrow keycaps");
+  // the key bar along the card's foot, past its corner marks
+  assert.ok(count(join(dir, "f-01.ppm"), 406, 950, 516, 984, chip) > 500, "rail arrow keycaps");
+  assert.ok(count(join(dir, "f-04.ppm"), 406, 950, 516, 984, chip) > 500, "settings arrow keycaps");
+  assert.ok(count(join(dir, "f-05.ppm"), 1056, 893, 1119, 926, chip) > 500, "dropdown arrow keycaps");
   const muted = [0xa3, 0xab, 0xb7];
-  assert.ok(count(join(dir, "f-01.ppm"), 760, 955, 778, 959, muted) > 0, "Categories begins with a capital");
-  assert.ok(count(join(dir, "f-04.ppm"), 760, 955, 778, 959, muted) > 0, "Change begins with a capital");
+  assert.ok(count(join(dir, "f-01.ppm"), 476, 957, 494, 961, muted) > 0, "Categories begins with a capital");
+  assert.ok(count(join(dir, "f-04.ppm"), 476, 957, 494, 961, muted) > 0, "Change begins with a capital");
 });
 
 // device/lib/ui/logo.h: the generated logo, straight-alpha 0xAARRGGBB
@@ -941,7 +942,7 @@ function logo(name: string) {
   return { w: def("W"), h: def("H"), px: body.match(/0x[0-9a-f]{8}/g)!.map((v) => parseInt(v, 16)) };
 }
 
-test("the rail shows the goggles logo and the wordmark, LINK in the logo's blue", () => {
+test("the status bar shows the goggles logo and the wordmark, LINK in the logo's blue", () => {
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(root(), "", join(dir, "f-%02d.ppm"));
   const at = pixels(lastFrame(dir, "f-"));
@@ -953,12 +954,12 @@ test("the rail shows the goggles logo and the wordmark, LINK in the logo's blue"
       const c = small.px[y * small.w + x];
       if (c >>> 24 !== 0xff) continue;
       opaque++;
-      assert.deepEqual(at(388 + x, 117 + y), [(c >> 16) & 255, (c >> 8) & 255, c & 255], `logo pixel ${x},${y}`);
+      assert.deepEqual(at(380 + x, 107 + y), [(c >> 16) & 255, (c >> 8) & 255, c & 255], `logo pixel ${x},${y}`);
     }
   assert.ok(opaque > 300, `the logo is mostly opaque (${opaque})`);
   const xs = (rgb: number[]) => {
     const found: number[] = [];
-    for (let y = 105; y < 150; y++) for (let x = 452; x < 680; x++) if (at(x, y).every((v, i) => v === rgb[i])) found.push(x);
+    for (let y = 92; y < 150; y++) for (let x = 440; x < 780; x++) if (at(x, y).every((v, i) => v === rgb[i])) found.push(x);
     return found;
   };
   const rotor = xs([0xe8, 0xec, 0xf1]), link = xs([0x3a, 0x8e, 0xff]);
@@ -972,8 +973,8 @@ test("the rail previews a category while it has the keys, and Right opens it", (
   run(r, "DOWN,DOWN,BACK", join(dir, "f-%02d.ppm"));
   // f-1 is the rail on Home, f-2 the rail on Mods: the title follows the rail
   const TITLE = [0xe8, 0xec, 0xf1];
-  const home = count(join(dir, "f-01.ppm"), 690, 130, 1300, 205, TITLE);
-  const apps = count(join(dir, "f-02.ppm"), 690, 130, 1300, 205, TITLE);
+  const home = count(join(dir, "f-01.ppm"), 542, 174, 1300, 250, TITLE);
+  const apps = count(join(dir, "f-02.ppm"), 542, 174, 1300, 250, TITLE);
   assert.notEqual(home, apps, "the title follows the rail");
   assert.ok(home > 100 && apps > 100);
 });
@@ -994,8 +995,8 @@ test("Logs: warnings and errors by default, each level in its own colour", () =>
   run(r, `${LOGS},BACK,BACK`, join(dir, "logs-%02d.ppm"));
   const frame = lastFrame(dir, "logs-");
   const RED = [0xff, 0x6b, 0x6b], AMBER = [0xff, 0xb0, 0x20];
-  assert.ok(count(frame, 700, 300, 1560, 900, RED) > 50, "the error's badge is red");
-  assert.ok(count(frame, 700, 300, 1560, 900, AMBER) > 50, "the warning's badge is amber");
+  assert.ok(count(frame, 542, 300, 1560, 930, RED) > 50, "the error's badge is red");
+  assert.ok(count(frame, 542, 300, 1560, 930, AMBER) > 50, "the warning's badge is amber");
 });
 
 test("Logs filters: level steps, the mod filter lists the components, sources switch", () => {

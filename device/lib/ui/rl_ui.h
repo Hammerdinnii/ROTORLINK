@@ -35,7 +35,12 @@ enum rl_ui_key {
     RL_UI_EXIT,       /* back held 1.5 s, or a stop signal: leave the app */
 };
 
-enum rl_ui_font { RL_FONT_BODY, RL_FONT_STRONG, RL_FONT_SMALL, RL_FONT_TITLE, RL_FONT_MONO, RL_FONT_COUNT };
+/* BODY, STRONG, SMALL, TITLE and MONO are Atkinson Hyperlegible (made for reading), the faces mods
+ * draw their own screens with. DISPLAY (the console's titles), BRAND (the wordmark: capitals only)
+ * and LABEL (small capitals: category names, section headers; no lower case) are Saira, as on the web
+ * app. New faces go last: a mod built earlier keeps its indexes. */
+enum rl_ui_font { RL_FONT_BODY, RL_FONT_STRONG, RL_FONT_SMALL, RL_FONT_TITLE, RL_FONT_MONO, RL_FONT_DISPLAY, RL_FONT_BRAND,
+                  RL_FONT_LABEL, RL_FONT_COUNT };
 
 typedef struct rl_ui rl_ui;
 
@@ -140,7 +145,7 @@ typedef struct {
     int focus;            /* 0 the rail takes the keys, 1 the content */
     int dim_rail;         /* a page over the rail: it is shown but not reachable */
     rl_ui_head head;
-    const rl_ui_line *live;  /* up to two live lines at the rail's foot */
+    const rl_ui_line *live;  /* up to two live lines in the status bar */
     int nlive;
     const rl_ui_item *items;
     int n, sel;
@@ -149,8 +154,8 @@ typedef struct {
     const char *hint;     /* after the key hint, e.g. "BACK  close" */
 } rl_ui_screen;
 
-/* Draw a screen: a rail of categories and the live content of the focused one. Clears the
- * canvas and draws the card. */
+/* Draw a screen: a status bar (wordmark, live lines), a rail of categories, the content of the
+ * focused one and a bar of key hints. Clears the canvas and draws the card. */
 void rl_ui_pane(rl_ui *ui, const rl_ui_screen *s);
 /* A list under the selected row of the last rl_ui_pane; returns the chosen index, -1 on Back, -2 on exit. */
 int rl_ui_dropdown(rl_ui *ui, const char *title, const char *const *options, int n, int current);

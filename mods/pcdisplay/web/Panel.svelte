@@ -3,7 +3,7 @@
   // H.264/H.265 → the bridge on the USB video interface, started through the control link),
   // optional head tracking. No ADB involved.
   import { onDestroy } from "svelte";
-  import type { PanelClient } from "#rl/panel";
+  import type { PanelCapture, PanelClient } from "#rl/panel";
   import { describe, refusal, type AccelPref, type CodecPref, type Selection } from "./encoder.ts";
   import { PoseView } from "./posegfx.ts";
   import { H, W, measureRefresh, probeEncoders, startStream, type ActualEncoder, type StreamHandle, type StreamStats } from "./stream.ts";
@@ -50,15 +50,13 @@
 
   async function start() {
     note = ""; starting = true;
-    let media: MediaStream | null = null;
+    let share: PanelCapture | null = null;
     try {
-      media = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: fps, max: fps }, width: { ideal: W }, height: { ideal: H } } as MediaTrackConstraints,
-        audio: false,
-      });
+      // the app asks for the screen: this panel's sandbox may not (Chromium: "Invalid security origin")
+      share = await client.capture.open({ fps, width: W, height: H });
       lifetime.signal.throwIfAborted();
       handle = await startStream({
-        client, media, signal: lifetime.signal, fps, bitrate: mbps * 1e6, codec, accel, headTracking: head,
+        client, capture: share, signal: lifetime.signal, fps, bitrate: mbps * 1e6, codec, accel, headTracking: head,
         onEncoder: (e) => (running = e),
         onStatus: (s) => (stats = s),
         onPose: (p) => pose?.set(p.yaw, p.pitch, p.roll),
@@ -66,7 +64,7 @@
         onStop: (r) => { note = `stopped: ${r}`; handle = null; stats = null; running = null; pose?.reset(); },
       });
     } catch (e) {
-      media?.getTracks().forEach((track) => track.stop());
+      share?.close().catch(() => {});
       note = e instanceof Error ? e.message : String(e);
       handle = null; running = null;
     } finally {

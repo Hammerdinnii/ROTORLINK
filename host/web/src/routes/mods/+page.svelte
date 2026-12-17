@@ -2,7 +2,9 @@
   import { onMount } from "svelte";
   import { resolve } from "$app/paths";
   import { app, localModIds, localMods } from "#web/app.svelte.ts";
+  import Icon from "#web/components/Icon.svelte";
   import ModCatalog from "#web/components/ModCatalog.svelte";
+  import { modIcon } from "#web/mod-icon.ts";
   import { isCore, modMaturity } from "#core/mod/manifest.ts";
   import { maturityLabel } from "#web/mod-catalog.ts";
   import { MARKETPLACE } from "#web/site.ts";
@@ -58,16 +60,24 @@
     <ModCatalog {locals} browseAllWhenDisconnected />
   {:else}
     {#if !app.bundle && !localError}<p class="muted">Reading the mods…</p>{/if}
+    <!-- a spec sheet: one row per mod, its name and version at the left, what it does beside -->
     <ul class="bundled">
       {#each bundled as m (m.id)}
-        <li class="card">
-          <div class="head">
-            <h2>{m.name}</h2>
-            <span class="pill idle">{m.version}</span>
-            {#if modMaturity(m) !== "stable"}<span class="pill warn">{maturityLabel(modMaturity(m))}</span>{/if}
+        <li class="spec">
+          <div class="id">
+            <span class="tile"><Icon name={modIcon(m.id)} size={26} /></span>
+            <div class="head">
+              <h2>{m.name}</h2>
+              <div class="tags">
+                <span class="pill idle">{m.version}</span>
+                {#if modMaturity(m) !== "stable"}<span class="pill warn">{maturityLabel(modMaturity(m))}</span>{/if}
+              </div>
+            </div>
           </div>
-          <p>{m.summary}</p>
-          {#if m.description}<p class="small muted">{m.description}</p>{/if}
+          <div class="text">
+            <p class="lead">{m.summary}</p>
+            {#if m.description}<p class="small muted">{m.description}</p>{/if}
+          </div>
         </li>
       {/each}
     </ul>
@@ -83,21 +93,61 @@
     margin: 0;
     padding: 0;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr));
-    gap: 16px;
+    gap: 12px;
   }
-  .bundled .card {
-    gap: 10px;
-    border-top: 2px solid var(--accent);
+  .spec {
+    display: grid;
+    grid-template-columns: 290px minmax(0, 1fr);
+    gap: 14px 28px;
+    padding: 22px 24px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r);
+    box-shadow: inset 3px 0 var(--accent);
+  }
+  .id {
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
+    min-width: 0;
+  }
+  /* the cut-corner tile of the console's icons */
+  .tile {
+    display: inline-grid;
+    place-items: center;
+    width: 52px;
+    height: 52px;
+    flex: none;
+    color: var(--accent);
+    background: var(--accent-soft);
+    clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% calc(100% - 10px), calc(100% - 10px) 100%, 10px 100%, 0 calc(100% - 10px), 0 10px);
   }
   .head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 10px;
+    display: grid;
+    gap: 8px;
+    min-width: 0;
   }
   .head h2 {
-    font-size: 20px;
-    margin-right: auto;
+    font-size: 21px;
+    line-height: 1.2;
+  }
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .text {
+    display: grid;
+    gap: 8px;
+    align-content: start;
+  }
+  .lead {
+    font-weight: 600;
+  }
+  @media (max-width: 760px) {
+    .spec {
+      grid-template-columns: 1fr;
+      padding: 18px;
+    }
   }
 </style>

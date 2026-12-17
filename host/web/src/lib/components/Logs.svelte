@@ -54,7 +54,7 @@
   }
 </script>
 
-<div class="card">
+<div class="plate logs">
   <div class="row">
     <select id="log-source" bind:value={source} aria-label="Log">
       <option value="rotorlink">ROTORLINK log</option>
@@ -78,6 +78,12 @@
   <div class="row">
     <button onclick={copy}>{copied ? "Copied" : "Copy report"}</button>
     <button onclick={download}>Download report</button>
-    <span class="small muted">The report has the status, the goggles' logs and this computer's log in full (all components and levels, not just what is shown here); it contains no serial numbers.</span>
+    <span class="small muted">The report holds the status, the goggles' logs and this computer's log in full (every component and level, not only what is shown here). It holds no serial numbers.</span>
   </div>
 </div>
+
+<style>
+  /* the log as a screen: dark in either scheme, a lit edge on the left, faint scan lines */
+  .logs pre.log { border: none; border-left: 3px solid var(--accent); border-radius: 0; min-height: 140px;
+    background: repeating-linear-gradient(0deg, transparent 0 2px, color-mix(in srgb, var(--accent) 4%, transparent) 2px 3px), var(--surface-2); }
+</style>

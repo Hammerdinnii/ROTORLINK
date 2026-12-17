@@ -219,7 +219,8 @@ Build and pack a standalone panel with:
 
 The client exposes `manifest`, `asset(path)`, `status()`, `getConfig()`,
 `setConfig(values)`, `readData(slot)`, `writeData(slot, bytes)`, `removeData(slot)`, `readFile(path)`,
-`restart()`, `requestRestart()`, `launch(menuIndex, args)` and `video.open/send/recv/close`. All operations are
+`restart()`, `requestRestart()`, `launch(menuIndex, args)`, `video.open/send/recv/close` and
+`capture.open({ fps, width, height })`. All operations are
 asynchronous. `asset` reads panel files and indexed `assets/` files from the installed mod.
 Builds flatten source asset globs, so use `assets/<basename>` for installed assets;
 `restart()` and `requestRestart()` ask the host to confirm before reloading the goggles' UI;
@@ -256,8 +257,14 @@ rebuilds separately before it can be previewed.
 Installed panels run in an opaque-origin iframe without direct WebUSB access, but **can
 access the network** and use every panel operation. All panels can request screen capture;
 the browser asks for consent. Only open panels from publishers you trust.
-Firefox does not permit screen capture from this opaque-origin iframe; PC Display capture
-therefore requires a supported browser.
+A panel can't call `getDisplayMedia` itself: Chromium refuses it in this opaque-origin iframe
+("Invalid security origin"). `capture.open` has the app ask for the screen and returns `frames`,
+a stream of `VideoFrame`s, with the capture's `frameRate`, `width` and `height`. Frames are
+taken from the screen only as fast as the panel reads them, so read continuously and close
+each frame. The stream ends when the user stops sharing; `close()` ends the share. One share
+at a time; it needs MediaStreamTrackProcessor (Chrome or Edge on a computer). Each frame
+crosses as an `ImageBitmap`, which works when the browser puts the panel in its own process,
+where a `VideoFrame` can't be cloned.
 
 Mods with generated nanopb code can declare it in `build.protos`:
 
@@ -529,7 +536,7 @@ The ROTORLINK console (core.settings) opens from More → ROTORLINK or with the 
 left on the home screen (with nothing of DJI's open; core.display's `console_key` setting turns
 that off), on the category rail: Home on first use, the last category thereafter. Home is read-only: status cards, rows from mods that declare `home`, devices
 and viewers when present, and recent errors. OK on an error opens its line in Logs. Switches
-belong on the mods' pages. The rail has a LIVE footer and Logs has a source pill per log.
+belong on the mods' pages. The status bar has live lines and Logs has a source pill per log.
 core.display draws pills by DJI's own readouts. None of it knows a mod by name: a mod
 gets each part by declaring it in `home` and writing a status file. The limits (`cards`, `mods`,
 `devices`, `errors`, `footer`, `logs`, `sources`, `pills`, `peers`) and the glyph names are in
@@ -543,7 +550,7 @@ gets each part by declaring it in `home` and writing a status file. The limits (
   "idle": "Off",               // the reading while there is no live status
   "hint": "Switch it on",      // the line under it
   "card": true,                // a card at the top of Home
-  "footer": "Mine",            // a line in the rail's LIVE footer, with this label
+  "footer": "Mine",            // a live line in the status bar, with this label
   "pills": ["display", "person"],            // pills by DJI's readouts; these glyphs in grey while idle
   "logs": [{ "label": "Mine", "file": "my_tool.log" }]   // files in run/<id>/ for the Logs screen
 }

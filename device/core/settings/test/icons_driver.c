@@ -7,9 +7,10 @@ int main(void) {
         {"Home", RL_ICON_HOME}, {"Apps", RL_ICON_APPS}, {"Settings", RL_ICON_SETTINGS}, {"Logs", RL_ICON_LOGS},
         {"System", RL_ICON_SYSTEM}, {"Signal", RL_ICON_SIGNAL}, {"Router", RL_ICON_ROUTER}, {"Wi-Fi", RL_ICON_WIFI},
         {"Cast", RL_ICON_CAST}, {"Display", RL_ICON_DISPLAY}, {"Picture", RL_ICON_PICTURE}, {"Person", RL_ICON_PERSON},
-        {"Devices", RL_ICON_DEVICES}, {"Fault", RL_ICON_FAULT},
+        {"Devices", RL_ICON_DEVICES}, {"Fault", RL_ICON_FAULT}, {"Reboot", RL_ICON_REBOOT}, {"Disable", RL_ICON_DISABLE},
+        {"Uninstall", RL_ICON_UNINSTALL},
     };
-    enum { COL = 250, ROW = 110, W = 4 * COL, H = 4 * ROW };
+    enum { COL = 250, ROW = 110, W = 4 * COL, H = 5 * ROW };
     rl_ui ui = {0};
     ui.px = calloc((size_t)RL_UI_W * H, sizeof *ui.px);
     if (!ui.px || ui_fonts_load(&ui, "device/lib/ui/font") < 0) return 1;

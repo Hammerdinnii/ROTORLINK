@@ -1,5 +1,5 @@
 /*
- * rl_status.h — a mod's status file: what its Home row and card, the rail's LIVE footer, DEVICES &
+ * rl_status.h — a mod's status file: what its Home row and card, the status bar's live lines, DEVICES &
  * VIEWERS and its pills by DJI's readouts show (docs/mods.md, Home). The mod declares those in
  * mod.json `home` and writes the file in its run dir (RL_RUN_DIR) whenever its state changes;
  * core.settings and core.display only read it. Lines of key=value, unknown keys skipped:
@@ -12,7 +12,7 @@
  *   tone=grey|green|amber|red|blue
  *   value=<text>     the reading (card headline, Home row)
  *   detail=<text>    the line under it
- *   short=<text>     the LIVE footer's word
+ *   short=<text>     the live line's word
  *   tag=<text>       a chip on the card
  *   glyph=<name>     instead of the declared glyph (contract home.glyphs)
  *   level=<0..4>     the signal glyph's bars

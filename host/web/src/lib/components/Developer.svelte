@@ -67,7 +67,7 @@
   import { TRUST_POLICY } from "#core/mod/trust.ts";
 </script>
 
-<div class="card dev">
+<div class="plate dev">
   <div class="row between">
     <h3><Icon name="terminal" size={18} /> Developer</h3>
     <span class="small muted mono">rld {app.status?.rld} · {app.dev?.label}{app.status?.ram ? " · temporary install" : ""}</span>

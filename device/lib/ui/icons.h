@@ -23,104 +23,154 @@ static inline int rl_ui_icon_named(const char *name) {
     return RL_ICON_NONE;
 }
 
-static inline float icon_d2(float x, float y) { return x * x + y * y; }
+/* The drawings sit on a 24-unit grid with a 2-unit stroke, square ends, mitred joins and boxes
+ * whose corners are cut at 45 degrees, as the web app's icons are. Every stroke runs
+ * horizontally, vertically or at 45 degrees: that is the look, and it keeps square roots out,
+ * since core.display draws these inside dji_glasses and links no libm. */
+#define ICON_HALF 1.0f
+#define ICON_SQRT2 1.41421356f
 
-static inline int icon_line(float x, float y, float x0, float y0, float x1, float y1) {
-    float dx = x1 - x0, dy = y1 - y0;
-    float t = ((x - x0) * dx + (y - y0) * dy) / icon_d2(dx, dy);
-    t = t < 0 ? 0 : t > 1 ? 1 : t;
-    return icon_d2(x - x0 - t * dx, y - y0 - t * dy) <= 1.1f * 1.1f;
-}
+static inline float icon_d2(float x, float y) { return x * x + y * y; }
+static inline float icon_abs(float v) { return v < 0 ? -v : v; }
+static inline float icon_min(float a, float b) { return a < b ? a : b; }
 
 static inline int icon_box(float x, float y, float x0, float y0, float x1, float y1) {
     return x >= x0 && x < x1 && y >= y0 && y < y1;
 }
 
-static inline int icon_frame(float x, float y, int x0, int y0, int x1, int y1) {
-    return icon_box(x, y, x0, y0, x1, y1) && !icon_box(x, y, x0 + 2, y0 + 2, x1 - 2, y1 - 2);
+/* Length and unit direction of a horizontal, vertical or 45-degree step. */
+static inline float icon_dir(float dx, float dy, float *ux, float *uy) {
+    float ax = icon_abs(dx), ay = icon_abs(dy), len = ax > ay ? ax : ay;
+    if (ax > 0 && ay > 0) len *= ICON_SQRT2;
+    *ux = dx / len, *uy = dy / len;
+    return len;
 }
 
-static inline int icon_ring(float x, float y, float cx, float cy, float radius) {
-    float d = icon_d2(x - cx, y - cy);
-    return d <= (radius + 1) * (radius + 1) && d >= (radius - 1) * (radius - 1);
+/* How far a stroke reaches past a corner to close its mitre: half the stroke times tan(turn/2). */
+static inline float icon_mitre(float ux, float uy, float vx, float vy) {
+    float c = ux * vx + uy * vy;
+    return c > 0.9f ? 0 : c > 0.5f ? 0.41421356f * ICON_HALF : ICON_HALF;
 }
 
-/* Both canvases sample this 24-unit drawing: one composites straight alpha, the other premultiplied. */
+/* An open polyline of (x, y) pairs: square ends, mitred corners. */
+static inline int icon_path(float x, float y, const float *p, int n) {
+    for (int i = 0; i + 1 < n; i++) {
+        const float *a = p + 2 * i;
+        float ux, uy, vx, vy, len = icon_dir(a[2] - a[0], a[3] - a[1], &ux, &uy);
+        float before = ICON_HALF, after = ICON_HALF;
+        if (i > 0) icon_dir(a[0] - a[-2], a[1] - a[-1], &vx, &vy), before = icon_mitre(vx, vy, ux, uy);
+        if (i + 2 < n) icon_dir(a[4] - a[2], a[5] - a[3], &vx, &vy), after = icon_mitre(ux, uy, vx, vy);
+        float along = (x - a[0]) * ux + (y - a[1]) * uy, across = (x - a[0]) * uy - (y - a[1]) * ux;
+        if (along >= -before && along <= len + after && icon_abs(across) <= ICON_HALF) return 1;
+    }
+    return 0;
+}
+
+/* Distance inside a box whose corners are cut by tl, tr, br, bl (0: square), measured to its
+ * outline with mitred corners: the outline's stroke is |d| <= ICON_HALF. */
+static inline float icon_cut4(float x, float y, float x0, float y0, float x1, float y1,
+                              float tl, float tr, float br, float bl) {
+    float l = x - x0, r = x1 - x, t = y - y0, b = y1 - y;
+    float d = icon_min(icon_min(l, r), icon_min(t, b));
+    if (tl > 0) d = icon_min(d, (l + t - tl) / ICON_SQRT2);
+    if (tr > 0) d = icon_min(d, (r + t - tr) / ICON_SQRT2);
+    if (br > 0) d = icon_min(d, (r + b - br) / ICON_SQRT2);
+    if (bl > 0) d = icon_min(d, (l + b - bl) / ICON_SQRT2);
+    return d;
+}
+
+/* Distance from (cx, cy) in the octagon metric: concentric octagons stand in for arcs. */
+static inline float icon_oct(float dx, float dy) {
+    float ax = icon_abs(dx), ay = icon_abs(dy);
+    float m = ax > ay ? ax : ay, diag = (ax + ay) / ICON_SQRT2;
+    return m > diag ? m : diag;
+}
+
+/* Both canvases sample this drawing: one composites straight alpha, the other premultiplied. */
 static inline unsigned icon_sample(int icon, int level, float x, float y) {
     int on = 0;
-#define LINE(x0,y0,x1,y1) icon_line(x, y, x0, y0, x1, y1)
+#define PATH(...) icon_path(x, y, (const float[]){ __VA_ARGS__ }, \
+                            (int)(sizeof((const float[]){ __VA_ARGS__ }) / sizeof(float) / 2))
 #define BOX(x0,y0,x1,y1) icon_box(x, y, x0, y0, x1, y1)
-#define FRAME(x0,y0,x1,y1) icon_frame(x, y, x0, y0, x1, y1)
-#define RING(cx,cy,r) icon_ring(x, y, cx, cy, r)
-#define DISC(cx,cy,r) (icon_d2(x - (cx), y - (cy)) <= (r) * (r))
+#define CUT4(x0,y0,x1,y1,tl,tr,br,bl) (icon_abs(icon_cut4(x, y, x0, y0, x1, y1, tl, tr, br, bl)) <= ICON_HALF)
+#define CUT(x0,y0,x1,y1,c) CUT4(x0, y0, x1, y1, c, c, c, c)
+#define SOLID(x0,y0,x1,y1,tl,tr,br,bl) (icon_cut4(x, y, x0, y0, x1, y1, tl, tr, br, bl) >= 0)
+#define ARC(cx,cy,r) (icon_abs(icon_oct(x - (cx), y - (cy)) - (r)) <= ICON_HALF)
     switch (icon) {
     case RL_ICON_HOME:
-        on = LINE(2, 11, 12, 3) || LINE(12, 3, 22, 11) || LINE(5, 9, 5, 21) || LINE(19, 9, 19, 21) ||
-             LINE(5, 21, 9, 21) || LINE(9, 21, 9, 14) || LINE(9, 14, 15, 14) || LINE(15, 14, 15, 21) || LINE(15, 21, 19, 21);
+        on = PATH(2.5f, 12.5f, 12, 3, 21.5f, 12.5f) || PATH(5.5f, 10, 5.5f, 20.5f, 18.5f, 20.5f, 18.5f, 10) ||
+             SOLID(10, 14, 14, 21, 1.5f, 1.5f, 0, 0);
         break;
     case RL_ICON_APPS:
-        on = (BOX(3, 3, 10, 10) || BOX(14, 3, 21, 10) || BOX(3, 14, 10, 21) || BOX(14, 14, 21, 21));
+        on = SOLID(3, 3, 10.5f, 10.5f, 3, 0, 0, 0) || SOLID(13.5f, 3, 21, 10.5f, 3, 0, 0, 0) ||
+             SOLID(3, 13.5f, 10.5f, 21, 3, 0, 0, 0) || SOLID(13.5f, 13.5f, 21, 21, 3, 0, 0, 0);
         break;
     case RL_ICON_SETTINGS:
-        on = LINE(3, 5, 21, 5) || DISC(8, 5, 2.7f) || LINE(3, 12, 21, 12) || DISC(16, 12, 2.7f) ||
-             LINE(3, 19, 21, 19) || DISC(8, 19, 2.7f);
+        on = PATH(3, 7, 10, 7) || PATH(19, 7, 21, 7) || CUT(11, 4.5f, 18, 9.5f, 0) ||
+             PATH(3, 17, 5, 17) || PATH(14, 17, 21, 17) || CUT(6, 14.5f, 13, 19.5f, 0);
         break;
-    case RL_ICON_SYSTEM:
-        on = LINE(12, 2.5f, 12, 12) || (RING(12, 13, 8.5f) && (y >= 13 || x < 8 || x > 16));
+    case RL_ICON_SYSTEM: {
+        float mx = x < 12 ? x : 24 - x;
+        on = PATH(12, 2.5f, 12, 11.5f) || (CUT(4.5f, 4.5f, 19.5f, 19.5f, 4.3f) && mx - y < 4.1f);
         break;
+    }
     case RL_ICON_LOGS:
-        on = FRAME(4, 2, 20, 22) || BOX(8, 7, 16, 9) || BOX(8, 11, 16, 13) || BOX(8, 15, 14, 17);
+        on = CUT4(5, 3, 19, 21, 0, 0, 4.5f, 0) || PATH(14, 21, 14, 16, 19, 16) ||
+             PATH(8.5f, 8, 15.5f, 8) || PATH(8.5f, 11.5f, 15.5f, 11.5f) || PATH(8.5f, 15, 11.5f, 15);
         break;
     case RL_ICON_WIFI:
-        on = DISC(12, 19, 1.7f) || (y - 20 <= -0.9f * (x > 12 ? x - 12 : 12 - x) &&
-             (RING(12, 20, 7) || RING(12, 20, 13)));
+        on = icon_abs(x - 12) + icon_abs(y - 19) <= 2.2f ||
+             (y - 19 <= -icon_abs(x - 12) && (ARC(12, 19, 6.5f) || ARC(12, 19, 12)));
         break;
     case RL_ICON_CAST:
-        on = (FRAME(2, 4, 22, 19) && (x > 13 || y < 9)) || DISC(3, 19, 1.4f) ||
-             (x >= 2 && y <= 20 && (RING(2, 20, 6) || RING(2, 20, 10)));
+        on = (CUT(2.5f, 4, 21.5f, 19.5f, 2.5f) && (x > 13.5f || y < 8.5f)) || BOX(1.5f, 17.5f, 4.5f, 20.5f) ||
+             (x >= 2.5f && y <= 19.5f && (ARC(2.5f, 19.5f, 5) || ARC(2.5f, 19.5f, 9.5f)));
         break;
     case RL_ICON_SIGNAL: {
         int i = x >= 3 ? (int)(x - 3) / 5 : 0;
-        if (i > 3 || !BOX(3 + i * 5, 16 - i * 4, 6 + i * 5, 21)) return 0;
+        if (i > 3 || !BOX(3 + i * 5, 4, 6 + i * 5, 21) || y < 18 - 0.75f * (x - 3)) return 0;
         return i < level ? 255 : 90;
     }
     case RL_ICON_ROUTER:
-        on = LINE(5, 4, 5, 13) || LINE(19, 4, 19, 13) || FRAME(2, 12, 22, 21) || BOX(6, 15.5f, 8, 17.5f) || BOX(10, 15.5f, 12, 17.5f);
+        on = CUT(2.5f, 12.5f, 21.5f, 20.5f, 2) || PATH(5.5f, 12, 5.5f, 4) || PATH(18.5f, 12, 18.5f, 4) ||
+             PATH(6.5f, 16.5f, 9.5f, 16.5f) || BOX(14.5f, 15.5f, 16.5f, 17.5f);
         break;
     case RL_ICON_DEVICES:
-        on = ((FRAME(2, 4, 18, 16) || BOX(8, 16, 10, 19) || BOX(5, 18, 13, 20)) && !BOX(12, 8, 23, 23)) || FRAME(14, 10, 22, 22);
+        on = ((CUT(2.5f, 4, 17.5f, 15.5f, 2) || PATH(9.5f, 16, 9.5f, 19.5f) || PATH(6.5f, 19.5f, 11.5f, 19.5f)) &&
+              !BOX(12.5f, 8, 24, 24)) || CUT(14.5f, 10, 21.5f, 21, 1.5f) || PATH(17, 17.5f, 19, 17.5f);
         break;
     case RL_ICON_FAULT:
-        on = LINE(12, 3, 22, 21) || LINE(22, 21, 2, 21) || LINE(2, 21, 12, 3) || LINE(12, 10, 12, 14) || DISC(12, 17.5f, 1.2f);
+        on = CUT(3, 3, 21, 21, 5.3f) || PATH(12, 7.5f, 12, 12.5f) || BOX(11, 15, 13, 17);
         break;
     case RL_ICON_PERSON:
-        on = RING(12, 7, 4) || (y >= 13 && y <= 21 && RING(12, 21, 8)) || LINE(4, 21, 20, 21);
+        on = CUT(8.5f, 3.5f, 15.5f, 10.5f, 2) || CUT4(4, 14.5f, 20, 21, 4, 4, 0, 0);
         break;
     case RL_ICON_DISPLAY:
-        on = FRAME(2, 3, 22, 17) || BOX(11, 17, 13, 21) || BOX(7, 20, 17, 22);
+        on = CUT(3, 4, 21, 16.5f, 2.5f) || PATH(8.5f, 20.5f, 15.5f, 20.5f) || PATH(12, 16.5f, 12, 20.5f);
         break;
     case RL_ICON_PICTURE:
-        on = FRAME(2, 3, 22, 21) || DISC(8, 8.5f, 1.6f) || LINE(4, 17, 9, 12) || LINE(9, 12, 12, 15) ||
-             LINE(12, 15, 16, 10) || LINE(16, 10, 20, 14);
+        on = CUT(3, 4, 21, 20, 2.5f) || PATH(3.5f, 16.5f, 8.5f, 11.5f, 12.5f, 15.5f, 15, 13, 20, 18) ||
+             BOX(14, 7, 18, 11);
         break;
     case RL_ICON_REBOOT:
-        on = (RING(12, 12, 8) && !(x > 15 && y < 10)) || LINE(20, 4, 20, 10) || LINE(20, 10, 14, 10);
+        on = (CUT(3.5f, 3.5f, 20.5f, 20.5f, 5.3f) && !(x + y > 27.7f && y < 12)) || PATH(20, 3, 20, 8, 15, 8);
         break;
     case RL_ICON_DISABLE:
-        on = RING(12, 12, 8) || LINE(5, 19, 19, 5);
+        on = CUT(3.5f, 3.5f, 20.5f, 20.5f, 5) || PATH(7, 17, 17, 7);
         break;
     case RL_ICON_UNINSTALL:
-        on = LINE(4, 5, 20, 5) || LINE(8, 5, 9, 3) || LINE(9, 3, 15, 3) || LINE(15, 3, 16, 5) ||
-             LINE(6, 8, 7, 21) || LINE(7, 21, 17, 21) || LINE(17, 21, 18, 8) ||
-             LINE(10, 9, 10, 18) || LINE(14, 9, 14, 18);
+        on = PATH(4, 6.5f, 20, 6.5f) || PATH(9, 6.5f, 9, 3.5f, 15, 3.5f, 15, 6.5f) ||
+             PATH(6.5f, 6.5f, 6.5f, 18, 9, 20.5f, 15, 20.5f, 17.5f, 18, 17.5f, 6.5f) ||
+             PATH(10.5f, 10.5f, 10.5f, 16.5f) || PATH(13.5f, 10.5f, 13.5f, 16.5f);
         break;
     default: break;
     }
-#undef DISC
-#undef RING
-#undef FRAME
+#undef ARC
+#undef SOLID
+#undef CUT
+#undef CUT4
 #undef BOX
-#undef LINE
+#undef PATH
     return on ? 255 : 0;
 }
 

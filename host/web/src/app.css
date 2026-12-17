@@ -135,7 +135,7 @@ button:hover:not(:disabled), .btn:hover { border-color: var(--accent); color: va
 button:active:not(:disabled), .btn:active { box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.12); }
 button:disabled { opacity: 0.5; cursor: default; }
 button svg, .btn svg { flex: none; }
-.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); box-shadow: inset 0 -3px rgb(0 0 0 / 0.2); }
 .primary:hover:not(:disabled), .btn.primary:hover { color: var(--accent-ink); background: var(--accent-hover); border-color: var(--accent-hover); }
 .big { font-size: 16px; padding: 15px 24px; min-height: 52px; }
 .danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
@@ -154,8 +154,8 @@ button svg, .btn svg { flex: none; }
 .pill.idle { background: var(--surface-2); color: var(--muted); }
 .pill.accent { background: var(--accent-soft); color: var(--accent); }
 
-/* a status dot; .live pulses (running) */
-.dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; flex: none; }
+/* a status dot, square like the goggles' LEDs; .live pulses (running) */
+.dot { width: 9px; height: 9px; border-radius: 2px; background: currentColor; flex: none; }
 .dot.live { animation: live 2s ease-out infinite; }
 @keyframes live { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 7px transparent; } }
 
@@ -174,6 +174,26 @@ button svg, .btn svg { flex: none; }
 .note.info > svg { color: var(--accent); }
 .note.plain { background: var(--surface-2); border-left-color: var(--line-strong); }
 .note.plain > svg { color: var(--muted); }
+
+/* HUD corner marks, as the goggles' console draws them: <div class="card hud">, coloured by --hud-c */
+.hud { position: relative; }
+.hud::after { content: ""; position: absolute; inset: 5px; pointer-events: none; --c: var(--hud-c, var(--accent)); --l: 16px; --t: 2px;
+  background:
+    linear-gradient(var(--c) 0 0) 0 0 / var(--l) var(--t) no-repeat, linear-gradient(var(--c) 0 0) 0 0 / var(--t) var(--l) no-repeat,
+    linear-gradient(var(--c) 0 0) 100% 0 / var(--l) var(--t) no-repeat, linear-gradient(var(--c) 0 0) 100% 0 / var(--t) var(--l) no-repeat,
+    linear-gradient(var(--c) 0 0) 0 100% / var(--l) var(--t) no-repeat, linear-gradient(var(--c) 0 0) 0 100% / var(--t) var(--l) no-repeat,
+    linear-gradient(var(--c) 0 0) 100% 100% / var(--l) var(--t) no-repeat, linear-gradient(var(--c) 0 0) 100% 100% / var(--t) var(--l) no-repeat; }
+
+/* the goggles console's card: the top-left and bottom-right corners cut at 45 degrees, the cuts
+   lit (--lit). Backgrounds only, no pseudo-elements: they stay put in a scrolling panel and leave
+   ::before and ::after to the page. */
+.plate { --cut: 18px; --edge: var(--line); --fill: var(--surface); --lit: var(--accent);
+  border: 1px solid var(--edge); padding: 24px; min-width: 0; display: grid; gap: 14px; align-content: start;
+  background:
+    linear-gradient(135deg, var(--lit) 50%, transparent 0) 0 0 / calc(var(--cut) + 3px) calc(var(--cut) + 3px) no-repeat border-box,
+    linear-gradient(315deg, var(--lit) 50%, transparent 0) 100% 100% / calc(var(--cut) + 3px) calc(var(--cut) + 3px) no-repeat border-box,
+    var(--fill);
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut)); }
 
 label.check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
 input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); margin-top: 2px; flex: none; }

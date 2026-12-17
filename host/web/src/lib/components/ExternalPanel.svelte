@@ -11,7 +11,7 @@
   import { connectControl, openInterface, Role, USB_PROTOCOL } from "#core/link.ts";
   import type { InstalledMod, InstalledMods } from "#core/mod/installed.ts";
   import { app } from "#web/app.svelte.ts";
-  import { installedPanelAsset, PanelHost, PanelPreferences, type PanelOperations } from "#web/panel-host.ts";
+  import { installedPanelAsset, openScreenCapture, PanelHost, PanelPreferences, type PanelOperations } from "#web/panel-host.ts";
   import { panelDocument, panelHeight } from "#web/panel-frame.ts";
   import type { Manifest } from "#core/mod/manifest.ts";
   import appCss from "../../app.css?inline";
@@ -198,6 +198,7 @@
           await control.launch({ entry: `${mod.id}.${index}`, args, replace: true, readyTimeoutMs: device.limits.link_ready_max_ms });
         } finally { if (!existing) await control.close(); }
       },
+      openCapture: (options) => { current(); return openScreenCapture(options); },
       openVideo: async () => {
         current(); idle();
         const usb = app.usb ?? app.dev?.usb;
@@ -285,7 +286,7 @@
     <p class="small muted" role="status">Loading panel…</p>
   {/if}
   {#if !loading && html !== null}
-    <iframe bind:this={frame} class:pending={!measured} title="{mod.id} panel" sandbox="allow-scripts" allow="display-capture"
+    <iframe bind:this={frame} class:pending={!measured} title="{mod.id} panel" sandbox="allow-scripts"
       srcdoc={html} onload={loaded} style:height="{height}px"></iframe>
   {/if}
   {#if restartConfirm}

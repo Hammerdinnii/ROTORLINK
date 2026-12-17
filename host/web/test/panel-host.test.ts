@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { validateManifest } from "../../core/src/mod/manifest.ts";
 import { device } from "../../core/src/contract.ts";
-import { installedPanelAsset, PanelHost, PanelPreferences, type PanelOperations, type PanelVideo } from "../src/lib/panel-host.ts";
+import {
+  installedPanelAsset, PanelHost, PanelPreferences, type PanelCaptureSource, type PanelFrame, type PanelOperations, type PanelVideo,
+} from "../src/lib/panel-host.ts";
 import { panelDocument, panelHeight } from "../src/lib/panel-frame.ts";
 
 test("panel height messages are scoped to the current frame and bounded", () => {
@@ -28,7 +30,8 @@ test("panel document keeps the doctype and safely embeds host styles", () => {
 });
 
 function fixture(openVideo?: () => Promise<PanelVideo>, readFile?: (path: string) => Promise<Uint8Array>,
-  getPreference?: (key: string) => Promise<string | null>, restartApproved = false, onclose?: () => void) {
+  getPreference?: (key: string) => Promise<string | null>, restartApproved = false, onclose?: () => void,
+  openCapture?: PanelOperations["openCapture"]) {
   const manifest = validateManifest({
     schema: 3, id: "alpha", name: "Alpha", version: "1.0.0", summary: "test",
     platforms: { zv902: "1.0.1600" },
@@ -61,6 +64,7 @@ function fixture(openVideo?: () => Promise<PanelVideo>, readFile?: (path: string
       recv: async () => new Promise<Uint8Array>((resolve) => { releaseRead = resolve; }),
       close: async () => { calls.push("close"); },
     })),
+    openCapture: openCapture ?? (async () => { throw new Error("no screen in this test"); }),
   };
   const channel = new MessageChannel();
   const host = new PanelHost(channel.port1, manifest, ops, onclose);
@@ -274,4 +278,149 @@ test("panel close notification invokes onclose callback", async () => {
     await done;
     assert.equal(closed, 1);
   } finally { await f.host.close(); f.port.close(); }
+});
+
+/** A screen share whose frames are made only when read; an image is an ArrayBuffer (transferable in Node). */
+function screen() {
+  const state = { reads: 0, stops: 0, cancelled: false, live: true, closedImages: 0, hold: null as Promise<void> | null };
+  const frames = new ReadableStream<PanelFrame>({
+    async pull(controller) {
+      state.reads++;
+      await state.hold;
+      if (!state.live) { controller.close(); return; }
+      const image = Object.assign(new ArrayBuffer(8), { close() { state.closedImages++; } }) as unknown as ImageBitmap;
+      controller.enqueue({ image, timestamp: state.reads * 1000 });
+    },
+    cancel() { state.cancelled = true; },
+  }, { highWaterMark: 0 });
+  const source: PanelCaptureSource = {
+    frames, frameRate: 60, width: 1920, height: 1080,
+    get active() { return state.live; },
+    stop() { state.stops++; state.live = false; },
+  };
+  return { source, state };
+}
+
+function inbox(port: MessagePort) {
+  const messages: Record<string, unknown>[] = [];
+  let wake: (() => void) | null = null;
+  port.onmessage = (event: MessageEvent<Record<string, unknown>>) => { messages.push(event.data); wake?.(); };
+  return {
+    messages,
+    async next() {
+      const until = Date.now() + 2000;
+      while (!messages.length && Date.now() < until) await new Promise<void>((resolve) => { wake = resolve; setTimeout(resolve, 50); });
+      const message = messages.shift();
+      if (!message) throw new Error("no message from the capture port");
+      return message;
+    },
+  };
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+test("a screen share reaches the panel one pulled frame at a time and ends with the share", async () => {
+  const shares = [screen(), screen()];
+  const asked: unknown[] = [];
+  const f = fixture(undefined, undefined, undefined, false, undefined, async (options) => {
+    asked.push(options);
+    return shares[asked.length - 1].source;
+  });
+  const { state } = shares[0];
+  let port: MessagePort | undefined;
+  try {
+    const opened = await f.request("capture.open", { fps: 60, width: 1920, height: 1080 });
+    assert.equal(opened.ok, true);
+    const result = opened.result as Record<string, unknown>;
+    assert.ok(result.frames instanceof MessagePort);
+    assert.deepEqual([result.frameRate, result.width, result.height], [60, 1920, 1080]);
+    assert.equal(typeof result.timeOrigin, "number");
+    assert.deepEqual(asked, [{ fps: 60, width: 1920, height: 1080 }]);
+    port = result.frames;
+    const frames = inbox(port);
+
+    await settle();
+    assert.equal(state.reads, 0, "nothing is read before the panel pulls");
+    port.postMessage({ type: "pull" });
+    const first = await frames.next();
+    assert.equal(first.type, "frame");
+    assert.equal(first.timestamp, 1000);
+    assert.equal((first.image as ArrayBuffer).byteLength, 8);
+
+    // one frame for each pull
+    for (let i = 0; i < 3; i++) port.postMessage({ type: "pull" });
+    await settle();
+    assert.deepEqual(frames.messages.map((m) => m.timestamp), [2000, 3000, 4000]);
+    assert.equal(state.reads, 4, "no read ahead");
+
+    // while the screen has no new frame, at most two pulls wait for one
+    frames.messages.length = 0;
+    let release!: () => void;
+    state.hold = new Promise((resolve) => { release = resolve; });
+    for (let i = 0; i < 5; i++) port.postMessage({ type: "pull" });
+    await settle();
+    state.hold = null;
+    release();
+    await settle();
+    assert.equal(frames.messages.length, 2);
+
+    assert.equal(String((await f.request("capture.open", { fps: 60, width: 1920, height: 1080 })).error), "screen share already open");
+
+    // the user stops sharing: the next pull ends the frames, and a new share may open
+    state.live = false;
+    frames.messages.length = 0;
+    port.postMessage({ type: "pull" });
+    assert.deepEqual(await frames.next(), { type: "end" });
+    assert.equal((await f.request("capture.open", { fps: 30, width: 1280, height: 720 })).ok, true);
+    assert.equal(state.closedImages, 0, "every image sent moved to the panel");
+  } finally {
+    port?.close();
+    await f.host.close(); f.port.close();
+  }
+  assert.equal(shares[1].state.stops, 1, "closing the panel stops its share");
+});
+
+test("a screen share stops on capture.close and panel teardown, and bad requests open nothing", async () => {
+  const shares: ReturnType<typeof screen>[] = [];
+  const f = fixture(undefined, undefined, undefined, false, undefined, async () => {
+    shares.push(screen());
+    return shares.at(-1)!.source;
+  });
+  try {
+    for (const params of [{ fps: 0, width: 1920, height: 1080 }, { fps: 60, width: 1.5, height: 1080 },
+      { fps: 60, width: 1920, height: "1080" }, { fps: 60, width: 1920 }, { fps: 241, width: 1920, height: 1080 }])
+      assert.equal(String((await f.request("capture.open", params)).error), "invalid capture request");
+    assert.equal(shares.length, 0);
+
+    const opened = await f.request("capture.open", { fps: 60, width: 1920, height: 1080 });
+    const frames = inbox((opened.result as { frames: MessagePort }).frames);
+    assert.equal((await f.request("capture.close")).ok, true);
+    assert.equal(shares[0].state.stops, 1);
+    assert.equal(shares[0].state.cancelled, true);
+    assert.deepEqual(await frames.next(), { type: "end" });
+    assert.equal((await f.request("capture.close")).ok, true, "closing twice is harmless");
+
+    await f.request("capture.open", { fps: 60, width: 1920, height: 1080 });
+    await f.host.close();
+    assert.equal(shares[1].state.stops, 1);
+  } finally {
+    await f.host.close(); f.port.close();
+  }
+});
+
+test("a screen share granted after the panel closed is stopped at once", async () => {
+  const share = screen();
+  let grant: (() => void) | undefined;
+  const f = fixture(undefined, undefined, undefined, false, undefined,
+    () => new Promise<PanelCaptureSource>((resolve) => { grant = () => resolve(share.source); }));
+  const replies: unknown[] = [];
+  f.port.onmessage = (event) => replies.push(event.data);
+  f.port.postMessage({ version: 1, id: 1, method: "capture.open", params: { fps: 60, width: 1920, height: 1080 } });
+  await settle();
+  assert.ok(grant, "the picker is open");
+  await f.host.close();
+  grant();
+  await settle();
+  assert.equal(share.state.stops, 1);
+  assert.deepEqual(replies, []);
+  f.port.close();
 });

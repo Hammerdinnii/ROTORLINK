@@ -1,45 +1,46 @@
 <script lang="ts" module>
-  // Line icons, 24 px grid, 2 px stroke, drawn for this site (no icon font, no requests).
+  // Line icons, 24 px grid, 2 px stroke, drawn for this site (no icon font, no requests): square
+  // ends, and boxes and rings with their corners cut at 45 degrees, as the console's corner marks.
   const PATHS = {
-    plug: "M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5",
-    check: "M5 12.5l4.5 4.5L19 7.5",
-    alert: "M12 3.5l9.5 16.5h-19zM12 10v4.5M12 17.6v.1",
-    info: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.6v.1",
+    plug: "M9 2.5v4.5M15 2.5v4.5M6 7h12v4.5L14.5 16h-5L6 11.5zM12 16v5.5",
+    check: "M4.5 12.5l5 5L19.5 7.5",
+    alert: "M12 3.5L21.5 20h-19zM12 9.5v5M12 17v.5",
+    info: "M8.3 3H15.7L21 8.3V15.7L15.7 21H8.3L3 15.7V8.3ZM12 11v5.5M12 7.5v.5",
     x: "M6 6l12 12M18 6L6 18",
     close: "M6 6l12 12M18 6L6 18",
-    checks: "M2.5 12.5l4 4L13 8M10.5 16l1 1L21.5 8",
-    filter: "M4 5h16l-6 7v6l-4 2v-8z",
-    play: "M8 5.5v13l10.5-6.5z",
-    stop: "M7 7h10v10H7z",
-    refresh: "M20 11a8 8 0 0 0-14.5-4.6M4 5v4h4M4 13a8 8 0 0 0 14.5 4.6M20 19v-4h-4",
-    reboot: "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5",
-    power: "M12 3v8M7.1 6.3a7.5 7.5 0 1 0 9.8 0",
-    shield: "M12 3l8 3v5.5c0 4.8-3.4 8.4-8 9.5-4.6-1.1-8-4.7-8-9.5V6zM8.5 12l2.5 2.5 4.5-5",
-    seal: "M12 3l8 3v5.5c0 4.8-3.4 8.4-8 9.5-4.6-1.1-8-4.7-8-9.5V6z",
-    file: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
-    download: "M12 4v11M7 10.5l5 5 5-5M5 20h14",
-    upload: "M12 20V9M7 13.5l5-5 5 5M5 4h14",
-    clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.5V12l3 2",
-    puzzle: "M10 4.5a2 2 0 0 1 4 0V6h4v4h-1.5a2 2 0 0 0 0 4H18v4h-4v-1.5a2 2 0 0 0-4 0V18H6v-4h1.5a2 2 0 0 0 0-4H6V6h4z",
-    star: "M12 3.5l2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z",
+    checks: "M2.5 12.5l4 4L13 9.5M11 16l.5.5L21.5 7.5",
+    filter: "M3.5 5h17l-6.5 7.5v6L10 20.5v-8z",
+    play: "M7.5 5v14l11-7z",
+    stop: "M8 6.5H16L17.5 8V16L16 17.5H8L6.5 16V8Z",
+    refresh: "M19.5 10.5V8.8L15.2 4.5H8.8L5.5 7.8M4.5 3.5V8.5h5M4.5 13.5v1.7l4.3 4.3h6.4l3.3-3.3M19.5 20.5v-5h-5",
+    reboot: "M20.5 13v2.2l-5.3 5.3H8.8l-5.3-5.3V8.8l5.3-5.3h6.4l3.8 3.8M20 3v5h-5",
+    power: "M12 3v8.5M8 5.3L4.5 8.8v6.4L8.8 19.5h6.4l4.3-4.3V8.8L16 5.3",
+    shield: "M12 3l8 3v6.5L12 21l-8-8.5V6zM8.5 11.5l2.5 2.5 4.5-4.5",
+    seal: "M12 3l8 3v6.5L12 21l-8-8.5V6z",
+    file: "M6 3h8.5L19 7.5V21H6zM14 3v5h5M9 12.5h6.5M9 16.5h4.5",
+    download: "M12 3.5v11M7 10l5 5 5-5M4 16.5V20h16v-3.5",
+    upload: "M12 15V4M7 8.5l5-5 5 5M4 16.5V20h16v-3.5",
+    clock: "M8.3 3H15.7L21 8.3V15.7L15.7 21H8.3L3 15.7V8.3ZM12 7.5V12l3.5 2.5",
+    puzzle: "M5 7.5h4V4.5h5v3h4v4h3v4.5h-3V20H5v-4h3v-4.5H5z",
+    star: "M12 3l2.8 5.8 6.2.9-4.5 4.4 1.1 6.3L12 17.4l-5.6 3 1.1-6.3L3 9.7l6.2-.9z",
     github: "M8 20v-2.5c-3.5.8-4-1.6-5-2M16 20v-2.5c0-1-.3-1.6-1-2 3.2-.4 4.5-2 4.5-5 0-1.3-.4-2.4-1.2-3.2.2-.8.1-1.8-.3-2.8-1 0-2 .4-2.8 1a11 11 0 0 0-6.4 0C8 4.9 7 4.5 6 4.5c-.4 1-.5 2-.3 2.8A4.6 4.6 0 0 0 4.5 10.5c0 3 1.3 4.6 4.5 5-.7.4-1 1-1 2V20",
-    settings: "M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4",
-    log: "M5 4h14v16H5zM8.5 9h7M8.5 12.5h7M8.5 16h4",
-    terminal: "M4 5h16v14H4zM8 10l3 2.5L8 15M13 15h3",
-    monitor: "M3.5 5h17v11h-17zM9 20h6M12 16v4",
-    image: "M4 5h16v14H4zM4 16l5-5 4 4 2.5-2.5L20 16.5M15.5 9.2v.1",
-    sparkle: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z",
-    chip: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4",
-    goggles: "M3 9.5C3 8 4 7 5.5 7h13C20 7 21 8 21 9.5v4c0 2-1.5 3.5-3.5 3.5h-2.2c-1.2 0-2-1.6-3.3-1.6S9.9 17 8.7 17H6.5C4.5 17 3 15.5 3 13.5z",
-    unlink: "M9 15l6-6M10.5 6.5l1.8-1.8a4 4 0 0 1 5.7 5.7l-1.8 1.8M13.5 17.5l-1.8 1.8a4 4 0 0 1-5.7-5.7l1.8-1.8M4 4l2 2M20 20l-2-2",
-    trash: "M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13",
-    pause: "M8 5.5h3v13H8zM13 5.5h3v13h-3z",
+    settings: "M3 7h8M18 7h3M11 4.5h7v5h-7zM3 17h3M13 17h8M6 14.5h7v5H6z",
+    log: "M5 3h14v13.5L14.5 21H5zM14 21v-5h5M8.5 8h7M8.5 11.5h7M8.5 15h3",
+    terminal: "M5.5 4H18.5L21 6.5V17.5L18.5 20H5.5L3 17.5V6.5ZM7.5 9.5l3 2.5-3 2.5M12.5 15h4",
+    monitor: "M5.5 4H18.5L21 6.5V14L18.5 16.5H5.5L3 14V6.5ZM8.5 20.5h7M12 16.5v4",
+    image: "M5.5 4H18.5L21 6.5V17.5L18.5 20H5.5L3 17.5V6.5ZM3.5 16.5l5-5 4 4 2.5-2.5 5 5M15 8h2v2h-2z",
+    sparkle: "M11 3l1.8 5.2L18 10l-5.2 1.8L11 17l-1.8-5.2L4 10l5.2-1.8zM18.5 15.5l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1z",
+    chip: "M9 6.5H15L17.5 9V15L15 17.5H9L6.5 15V9ZM10 3v3.5M14 3v3.5M10 17.5V21M14 17.5V21M3 10h3.5M3 14h3.5M17.5 10H21M17.5 14H21",
+    goggles: "M5 7.5h14l2.5 2.5v4.5L19 17h-3.5L13.5 15h-3l-2 2H5l-2.5-2.5V10zM.5 11.5h2M21.5 11.5h2",
+    unlink: "M13 6.5l2.5-2.5 4.5 4.5-2.5 2.5M11 17.5L8.5 20 4 15.5 6.5 13M9.5 14.5l5-5M3.5 3.5l2.5 2.5M20.5 20.5L18 18",
+    trash: "M4 6.5h16M9 6.5v-3h6v3M6.5 6.5l1 14h9l1-14M10.5 10.5v6M13.5 10.5v6",
+    pause: "M7.5 5h3v14h-3zM13.5 5h3v14h-3z",
     chevron: "M9 6l6 6-6 6",
-    key: "M15.5 4.5a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM12.7 11.3L4 20v-3M7.5 16.5l2 2",
-    bolt: "M13 3L5 13.5h6L10 21l8-10.5h-6z",
-    lock: "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3",
-    globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.5 3.8 5.5 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.5-3.8-9S9.5 5.5 12 3z",
-    mail: "M3.5 6h17v12h-17zM4 7l8 6.5L20 7",
+    key: "M15 3H19L21.5 5.5V9.5L19 12H15L12.5 9.5V5.5ZM13 11L4 20v-3M7.5 16.5l2.5 2.5",
+    bolt: "M13.5 2.5L5 13.5h6.5l-1 8 8.5-11h-6.5z",
+    lock: "M7 10.5H17L19.5 13V18.5L17 21H7L4.5 18.5V13ZM8 10.5V6.5L10.5 4h3L16 6.5v4M12 14.5v3",
+    globe: "M8.3 3H15.7L21 8.3V15.7L15.7 21H8.3L3 15.7V8.3ZM3 12h18M12 3l3.6 4.5v9L12 21l-3.6-4.5v-9z",
+    mail: "M5.5 5H18.5L21 7.5V16.5L18.5 19H5.5L3 16.5V7.5ZM4 7.5l8 6 8-6",
   } as const;
   // Brand marks, filled, 24 px grid (Simple Icons, CC0): only to link to the brand's own site.
   const BRANDS = {
@@ -61,7 +62,7 @@
   </svg>
 {:else}
   <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" stroke-width="2"
-    stroke-linecap="round" stroke-linejoin="round" role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : "true"}>
+    stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="2.5" role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : "true"}>
     <path d={PATHS[name as keyof typeof PATHS]} />
   </svg>
 {/if}

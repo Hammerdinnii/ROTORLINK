@@ -74,7 +74,7 @@ export interface HomeDecl {
   idle?: string;          // the reading without a live status
   hint?: string;          // the line under it
   card?: boolean;         // a card at the top of Home
-  footer?: string;        // a line in the rail's LIVE footer, with this label
+  footer?: string;        // a live line in the status bar, with this label
   pills?: string[];       // pills by DJI's readouts, each a glyph while it is idle
   logs?: { label: string; file: string }[];  // log files in run/<id>/ for the Logs screen
 }

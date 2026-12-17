@@ -8,7 +8,8 @@
   import { isAlpha, isCore, modMaturity, requiredIds, supportsFirmware, type Manifest } from "#core/mod/manifest.ts";
   import { device } from "#core/contract.ts";
   import { IS_DEV, MARKETPLACE, PREVIEW_PR, SOURCE } from "#web/site.ts";
-  import Icon, { type IconName } from "./Icon.svelte";
+  import Icon from "./Icon.svelte";
+  import { modIcon } from "#web/mod-icon.ts";
   import MarketplaceInstall from "./MarketplaceInstall.svelte";
   import ExperimentalWarning from "./ExperimentalWarning.svelte";
 
@@ -37,7 +38,7 @@
   const hidden = $derived(picked.filter((m) => !mods.some((x) => x.manifest.id === m.manifest.id)).length);
   const reinstall = $derived(!!app.status?.installed);
   const blocked = $derived(!!app.busy);
-  const icon = (m: Manifest): IconName => m.id === "pcdisplay" ? "monitor" : m.id === "background" ? "image" : m.id === "sounds" ? "bolt" : "puzzle";
+  const icon = (m: Manifest) => modIcon(m.id);
 
   function toggle(id: string, on: boolean) {
     chosen = on ? [...new Set([...chosen, id])] : chosen.filter((x) => x !== id);
@@ -68,70 +69,79 @@
     <ExperimentalWarning />
   {/if}
 
-  <div class="card main">
-    <div class="row between head">
+  <!-- the loadout: the mods as rows, and beside them (a bar at the foot on narrow screens) what
+       the install takes, with the actions -->
+  <div class="loadout">
+    <div class="card main hud">
       <div class="stack tight">
         <span class="eyebrow">{reinstall ? "Your mods" : "Ready to install"}</span>
         <h2>{reinstall ? "Choose your mods" : "Install ROTORLINK"} <span class="ver">{app.bundle?.meta.version ?? ""}</span></h2>
       </div>
-    </div>
-    <p class="muted">
-      {#if preview}
-        {IS_DEV ? "This development build may be unstable." : "This is a preview of unreviewed code."} "Try" runs it until the goggles restart; nothing stays on them.
-      {:else if reinstall}
-        The goggles' menu restarts once with the new choice. Your settings stay.
-      {:else}
-        The mods start right away and appear in the goggles' menu. They run until you switch the goggles off; you can
-        make them start by themselves afterwards.
-      {/if}
-    </p>
-
-    <ul class="mods" aria-label="Mods">
-      {#each mods as m (m.manifest.id)}
-        {@const x = m.manifest}
-        {@const needed = required.get(x.id)}
-        {@const on = chosen.includes(x.id) || !!needed}
-        <li>
-          <label class="mod" class:on>
-            <input type="checkbox" checked={on} disabled={!!needed} onchange={(e) => toggle(x.id, e.currentTarget.checked)} />
-            <span class="mico"><Icon name={icon(x)} size={22} /></span>
-            <span class="body">
-              <span class="name"><strong>{x.name}</strong>
-                {#if x.default}<span class="pill accent">Recommended</span>{/if}
-                {#if modMaturity(x) !== "stable"}<span class="pill warn">{modMaturity(x).toUpperCase()}</span>{/if}</span>
-              <span class="muted small">{x.summary}</span>
-              {#if needed}<span class="small">Required by {needed}: installed with it.</span>{/if}
-              {#if x.schema === 3 && (!app.fw?.version || !supportsFirmware(x, device.platform, app.fw.version))}
-                <span class="small warn">Requires platform / firmware: {Object.entries(x.platforms).map(([platform, range]) => `${platform} ${range}`).join(", ")}.</span>
-              {:else if x.schema === 2 && x.firmware && app.fw?.status === "supported" && app.fw.version && !x.firmware.includes(app.fw.version)}
-                <span class="small warn">Tested on firmware {x.firmware.join(", ")} only.</span>
-              {/if}
-            </span>
-            <span class="tick" aria-hidden="true"><Icon name="check" size={16} /></span>
-          </label>
-        </li>
-      {/each}
-    </ul>
-
-    {#if hidden}
-      <p class="muted small" data-testid="hidden-selection">
-        {hidden} chosen alpha mod{hidden === 1 ? " is" : "s are"} not listed while Developer mode is off, and
-        {hidden === 1 ? "is" : "are"} installed with the rest.
+      <p class="muted">
+        {#if preview}
+          {IS_DEV ? "This development build may be unstable." : "This is a preview of unreviewed code."} "Try" runs it until the goggles restart; nothing stays on them.
+        {:else if reinstall}
+          The goggles' menu restarts once with the new choice. Your settings stay.
+        {:else}
+          The mods start right away and appear in the goggles' menu. They run until you switch the goggles off; you can
+          make them start by themselves afterwards.
+        {/if}
       </p>
-    {/if}
 
-    <!-- natartos running: nothing can be installed until the goggles restart (see the note above) -->
-    {#if !app.legacy?.running}
-    <div class="row actions">
-      <button class="primary big" onclick={() => go(false)} disabled={blocked}>
-        <Icon name="download" /> {reinstall ? `Install ${selected} mod${selected === 1 ? "" : "s"}` : "Install"}
-      </button>
-      {#if reinstall}<button class="ghost" onclick={() => { app.screen = "overview"; void goto(resolve("/app")); }} disabled={!!app.busy}>Cancel</button>{/if}
-      <!-- not when installed (outside previews): a try would hide the installed mods until the next restart -->
-      {#if !reinstall || preview}<button class="big ghost" onclick={() => go(true)} disabled={blocked}>Just try it (until restart)</button>{/if}
+      <ul class="mods" aria-label="Mods">
+        {#each mods as m (m.manifest.id)}
+          {@const x = m.manifest}
+          {@const needed = required.get(x.id)}
+          {@const on = chosen.includes(x.id) || !!needed}
+          <li>
+            <label class="mod" class:on>
+              <input type="checkbox" checked={on} disabled={!!needed} onchange={(e) => toggle(x.id, e.currentTarget.checked)} />
+              <span class="tick" aria-hidden="true"><Icon name="check" size={16} /></span>
+              <span class="mico"><Icon name={icon(x)} size={22} /></span>
+              <span class="body">
+                <span class="name"><strong>{x.name}</strong>
+                  {#if x.default}<span class="pill accent">Recommended</span>{/if}
+                  {#if modMaturity(x) !== "stable"}<span class="pill warn">{modMaturity(x).toUpperCase()}</span>{/if}</span>
+                <span class="muted small">{x.summary}</span>
+                {#if needed}<span class="small">Required by {needed}: installed with it.</span>{/if}
+                {#if x.schema === 3 && (!app.fw?.version || !supportsFirmware(x, device.platform, app.fw.version))}
+                  <span class="small warn">Requires platform / firmware: {Object.entries(x.platforms).map(([platform, range]) => `${platform} ${range}`).join(", ")}.</span>
+                {:else if x.schema === 2 && x.firmware && app.fw?.status === "supported" && app.fw.version && !x.firmware.includes(app.fw.version)}
+                  <span class="small warn">Tested on firmware {x.firmware.join(", ")} only.</span>
+                {/if}
+              </span>
+            </label>
+          </li>
+        {/each}
+      </ul>
+
+      {#if hidden}
+        <p class="muted small" data-testid="hidden-selection">
+          {hidden} chosen alpha mod{hidden === 1 ? " is" : "s are"} not listed while Developer mode is off, and
+          {hidden === 1 ? "is" : "are"} installed with the rest.
+        </p>
+      {/if}
     </div>
-    {/if}
-    <p class="small muted">{selected - hidden} of {mods.length} selected. The display and menu services come with every install.</p>
+
+    <aside class="card summary" aria-label="Install">
+      <span class="eyebrow">Loadout</span>
+      <div class="count"><strong>{selected}</strong><span class="muted">mod{selected === 1 ? "" : "s"}</span></div>
+      {#if picked.length}
+        <ul class="picked">{#each picked as m (m.manifest.id)}<li><Icon name={icon(m.manifest)} size={15} /> {m.manifest.name}</li>{/each}</ul>
+      {/if}
+      <!-- natartos running: nothing can be installed until the goggles restart (see the note above) -->
+      {#if !app.legacy?.running}
+      <div class="actions">
+        <button class="primary big" onclick={() => go(false)} disabled={blocked}>
+          <Icon name="download" /> {reinstall ? `Install ${selected} mod${selected === 1 ? "" : "s"}` : "Install"}
+        </button>
+        <!-- not when installed (outside previews): a try would hide the installed mods until the next restart -->
+        {#if !reinstall || preview}<button class="big ghost" onclick={() => go(true)} disabled={blocked}>Just try it (until restart)</button>{/if}
+        {#if reinstall}<button class="ghost" onclick={() => { app.screen = "overview"; void goto(resolve("/app")); }} disabled={!!app.busy}>Cancel</button>{/if}
+      </div>
+      {/if}
+      <p class="small muted">{selected - hidden} of {mods.length} selected. The display and menu services come with every install.</p>
+    </aside>
   </div>
 
   {#if app.lines.length}
@@ -141,32 +151,58 @@
 {/if}
 
 <style>
+  .loadout { display: grid; gap: 20px; align-items: start; }
+  @media (min-width: 980px) {
+    .loadout { grid-template-columns: minmax(0, 1fr) 300px; }
+    .summary { position: sticky; top: 16px; }
+  }
   .main { padding: 26px; gap: 18px; }
   .tight { gap: 4px; }
-  .head { align-items: flex-start; }
   .ver { color: var(--muted); font-weight: 500; font-size: 0.7em; }
-  .mods { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
-  .mod { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; border: 1.5px solid var(--line); border-radius: var(--r-sm); cursor: pointer;
-    transition: border-color 0.15s, background-color 0.15s; height: 100%; min-height: 44px; }
-  .mod:hover { border-color: var(--line-strong); }
-  .mod.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface)); }
+  /* one row per mod, split by hairlines: the tick first, as on a checklist */
+  .mods { list-style: none; margin: 0; padding: 0; display: grid; border-top: 1px solid var(--line); }
+  .mods li { border-bottom: 1px solid var(--line); }
+  .mod { display: flex; gap: 14px; align-items: flex-start; padding: 14px 12px; cursor: pointer; min-height: 44px; position: relative;
+    transition: background-color 0.15s; }
+  .mod:hover { background: color-mix(in srgb, var(--surface-2) 70%, transparent); }
+  .mod.on { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); box-shadow: inset 3px 0 var(--accent); }
   .mod input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-  .mod:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .mico { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--muted); flex: none; }
+  .mod:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .mico { display: inline-grid; place-items: center; width: 40px; height: 40px; color: var(--muted); flex: none; background: var(--surface-2);
+    clip-path: polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% calc(100% - 8px), calc(100% - 8px) 100%, 8px 100%, 0 calc(100% - 8px), 0 8px); }
   .on .mico { background: var(--accent-soft); color: var(--accent); }
   .body { display: grid; gap: 3px; flex: 1; min-width: 0; }
   .name { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .tick { width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--line-strong); display: inline-grid; place-items: center; flex: none; color: transparent; }
+  .tick { width: 24px; height: 24px; margin-top: 8px; border-radius: var(--r-tag); border: 1.5px solid var(--line-strong); display: inline-grid; place-items: center; flex: none; color: transparent; }
   .on .tick { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
   .warn { color: var(--warn); }
-  .actions { gap: 12px; }
+  /* the loadout's summary: the count large, the chosen mods, the actions stacked */
+  .summary { padding: 22px; gap: 14px; box-shadow: var(--shadow-lg); }
+  .count { display: flex; align-items: baseline; gap: 8px; }
+  .count strong { font: 600 44px/1 var(--f-display); font-stretch: 112%; color: var(--accent); }
+  .picked { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+  .picked li { display: flex; gap: 8px; align-items: center; }
+  .picked :global(svg) { color: var(--accent); flex: none; }
+  .actions { display: grid; gap: 8px; }
+  .actions button { width: 100%; }
+  .summary > p { margin: 0; }
+  @media (max-width: 979px) {
+    /* a bar at the foot of the screen while the list scrolls: the count and the actions */
+    .summary { position: sticky; bottom: 0; z-index: 2; padding: 14px 18px max(14px, env(safe-area-inset-bottom, 0px));
+      background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(6px); }
+    .picked, .summary > .eyebrow { display: none; }
+    .count strong { font-size: 30px; }
+  }
+  @media (min-width: 600px) and (max-width: 979px) {
+    .summary { grid-template-columns: auto 1fr; align-items: center; column-gap: 20px; }
+    .actions { grid-auto-flow: column; grid-auto-columns: 1fr; }
+    .summary > p { grid-column: 1 / -1; }
+  }
   @media (max-width: 600px) {
     .main { padding: 18px; }
-    .mod { padding: 12px; gap: 12px; }
+    .mod { padding: 12px 8px; gap: 12px; }
     .mico { width: 34px; height: 34px; }
-    /* the primary action stays in reach while the list scrolls */
-    .actions { position: sticky; bottom: 0; z-index: 2; margin-inline: -18px; padding: 12px 18px max(12px, env(safe-area-inset-bottom, 0px));
-      background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(6px); border-top: 1px solid var(--line); gap: 8px; }
-    .actions .big { width: 100%; min-height: 48px; padding-block: 12px; }
+    .summary { gap: 10px; }
+    .actions .big { min-height: 48px; }
   }
 </style>

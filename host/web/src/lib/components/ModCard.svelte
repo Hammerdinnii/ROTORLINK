@@ -210,10 +210,13 @@
   /* the save state swaps text in place: the pill keeps its width, so nothing moves */
   .save-pill { display: flex; justify-content: flex-end; }
   .save-pill .pill { min-width: 8em; justify-content: center; }
-  .fields { gap: 14px; }
-  .field { display: grid; gap: 4px; max-width: 460px; }
+  /* one setting per row, split by hairlines, as the readouts of the deck */
+  .fields { gap: 0; }
+  .field { display: grid; gap: 4px; padding: 14px 0; border-top: 1px solid var(--line); }
+  .field:first-child { border-top: 0; padding-top: 2px; }
+  .field > * { max-width: 520px; }
   label.small { display: grid; gap: 5px; font-weight: 560; }
-  .save-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px;
+  .save-bar { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px;
     padding: 12px 14px; border-radius: var(--r-sm); background: var(--warn-soft);
     border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); }
   .save-hint { display: inline-flex; align-items: center; gap: 6px; padding-top: 2px; }

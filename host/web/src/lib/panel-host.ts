@@ -8,6 +8,23 @@ export interface PanelVideo {
   close(): Promise<void>;
 }
 
+/** One captured frame as it moves to a panel: an ImageBitmap crosses into the panel's sandbox even
+ * when the browser runs that in another process, where a VideoFrame can't be cloned. */
+export interface PanelFrame {
+  image: ImageBitmap;
+  timestamp: number;            // µs, the VideoFrame's
+}
+
+/** A screen share the app opened for a panel; it reads a frame only when the panel asks for one. */
+export interface PanelCaptureSource {
+  frames: ReadableStream<PanelFrame>;
+  frameRate: number | null;
+  width: number | null;
+  height: number | null;
+  readonly active: boolean;
+  stop(): void;
+}
+
 export interface PanelOperations {
   readAsset(path: string): Promise<Uint8Array>;
   getStatus(): Promise<{ installed: boolean; version: string; running: boolean }>;
@@ -22,6 +39,51 @@ export interface PanelOperations {
   requestRestart(): Promise<boolean>;
   launch(index: number, args: string[]): Promise<void>;
   openVideo(): Promise<PanelVideo>;
+  openCapture(options: { fps: number; width: number; height: number }): Promise<PanelCaptureSource>;
+}
+
+/** The browser's screen picker, for a panel: a panel's sandbox has no origin, and Chromium refuses
+ * getDisplayMedia there ("Invalid security origin"); a MediaStreamTrack can't be transferred to it
+ * (DataCloneError), so its frames go one at a time (PanelFrame). */
+export async function openScreenCapture({ fps, width, height }: { fps: number; width: number; height: number }): Promise<PanelCaptureSource> {
+  const Processor = (globalThis as unknown as {
+    MediaStreamTrackProcessor?: new (init: { track: MediaStreamTrack }) => { readable: ReadableStream<VideoFrame> };
+  }).MediaStreamTrackProcessor;
+  if (!Processor || !navigator.mediaDevices?.getDisplayMedia)
+    throw new Error("this browser can't share a screen with a mod's panel: use Chrome or Edge on a computer");
+  const media = await navigator.mediaDevices.getDisplayMedia({
+    video: { frameRate: { ideal: fps, max: fps }, width: { ideal: width }, height: { ideal: height } }, audio: false,
+  });
+  const stop = () => media.getTracks().forEach((track) => track.stop());
+  const track = media.getVideoTracks()[0];
+  if (!track) { stop(); throw new Error("the screen share has no video"); }
+  try { track.contentHint = "motion"; } catch { /* not supported */ }
+  let source: ReadableStreamDefaultReader<VideoFrame>;
+  try { source = new Processor({ track }).readable.getReader(); }
+  catch (error) { stop(); throw error; }
+  // no read ahead (high-water mark 0): the processor keeps only the newest frames, so a frame is
+  // taken when the panel can use it and is never older than the capture's own buffer
+  const frames = new ReadableStream<PanelFrame>({
+    async pull(controller) {
+      const { value, done } = await source.read();
+      if (done) { controller.close(); return; }
+      try { controller.enqueue({ image: await createImageBitmap(value), timestamp: value.timestamp }); }
+      finally { value.close(); }
+    },
+    cancel: (reason) => source.cancel(reason),
+  }, { highWaterMark: 0 });
+  const settings = track.getSettings();
+  return {
+    frames, frameRate: settings.frameRate ?? null, width: settings.width ?? null, height: settings.height ?? null,
+    get active() { return track.readyState === "live"; },
+    stop,
+  };
+}
+
+/** A result whose objects move to the panel instead of being copied (a MessagePort can't be copied);
+ * `cancel` undoes it if the panel never receives it. */
+export class PanelTransfer {
+  constructor(readonly value: unknown, readonly list: Transferable[], readonly cancel: () => void) {}
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -31,6 +93,44 @@ const MAX_PENDING = 8;
 const MAX_VIDEO_BYTES = 4 * 1024 * 1024;
 const MAX_PREFERENCES_LENGTH = 4096;
 const PREFERENCE_KEY = /^[a-zA-Z0-9_-]{1,64}$/;
+const whole = (value: unknown, min: number, max: number): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
+
+const MAX_FRAME_CREDIT = 2;
+
+/** Frames to a panel's capture port: one for each "pull" it sends (at most MAX_FRAME_CREDIT ahead),
+ * then "end" when the share ends. Returns what ends it early. */
+function sendFrames(frames: ReadableStream<PanelFrame>, port: MessagePort): () => void {
+  const reader = frames.getReader();
+  let credit = 0, sending = false, ended = false;
+  const end = () => {
+    if (ended) return;
+    ended = true;
+    reader.cancel().catch(() => {});
+    try { port.postMessage({ type: "end" }); } catch { /* closed */ }
+    port.close();
+  };
+  const send = async () => {
+    if (sending) return;
+    sending = true;
+    try {
+      while (credit > 0 && !ended) {
+        const { value, done } = await reader.read();
+        if (done) { end(); break; }
+        if (ended) { value.image.close(); break; }
+        credit--;
+        try { port.postMessage({ type: "frame", image: value.image, timestamp: value.timestamp }, [value.image]); }
+        catch (error) { value.image.close(); throw error; }
+      }
+    } catch { end(); }
+    finally { sending = false; }
+  };
+  port.onmessage = (event: MessageEvent<unknown>) => {
+    if (isRecord(event.data) && event.data.type === "pull" && credit < MAX_FRAME_CREDIT) { credit++; void send(); }
+  };
+  port.start();
+  return end;
+}
 
 export class PanelPreferences {
   private readonly storageKey: string;
@@ -87,6 +187,9 @@ export class PanelSession {
   private closing: Promise<void> | null = null;
   private videoReading = false;
   private videoWriting = false;
+  private capture: PanelCaptureSource | null = null;
+  private captureEnd: (() => void) | null = null;
+  private captureOpening = false;
 
   constructor(
     private readonly manifest: Manifest,
@@ -108,7 +211,7 @@ export class PanelSession {
   async request(method: string, params: unknown): Promise<unknown> {
     // a panel's teardown may still close its video after the session ended; everything else is refused
     if (this.closed) {
-      if (method === "video.close") return null;
+      if (method === "video.close" || method === "capture.close") return null;
       throw new Error("panel closed");
     }
     if (!isRecord(params)) throw new Error("invalid request parameters");
@@ -214,10 +317,40 @@ export class PanelSession {
       case "video.close":
         await this.stopVideo();
         return null;
+      case "capture.open": {
+        const { fps, width, height } = params;
+        if (!whole(fps, 1, 240) || !whole(width, 16, 7680) || !whole(height, 16, 4320))
+          throw new Error("invalid capture request");
+        if (this.captureOpening || this.capture?.active) throw new Error("screen share already open");
+        this.stopCapture();                                 // one the user ended: let go of its port
+        this.captureOpening = true;
+        try {
+          const capture = await this.ops.openCapture({ fps, width, height });
+          if (this.closed) { capture.stop(); throw new Error("panel closed"); }
+          const channel = new MessageChannel();
+          this.capture = capture;
+          this.captureEnd = sendFrames(capture.frames, channel.port1);
+          return new PanelTransfer({
+            frames: channel.port2, frameRate: capture.frameRate, width: capture.width, height: capture.height,
+            timeOrigin: performance.timeOrigin,
+          }, [channel.port2], () => this.stopCapture());
+        } finally { this.captureOpening = false; }
+      }
+      case "capture.close":
+        this.stopCapture();
+        return null;
       default:
         throw new Error("unknown panel operation");
     }
   }
+
+  private stopCapture(): void {
+    const capture = this.capture, end = this.captureEnd;
+    this.capture = null; this.captureEnd = null;
+    end?.();
+    capture?.stop();
+  }
+
   private async releaseVideo(video: PanelVideo): Promise<void> {
     const closing = video.close();
     this.videoClosing = closing;
@@ -244,6 +377,7 @@ export class PanelSession {
   close(): Promise<void> {
     if (this.closing) return this.closing;
     this.closed = true;
+    this.stopCapture();
     this.closing = this.stopVideo();
     return this.closing;
   }
@@ -285,7 +419,11 @@ export class PanelHost {
     this.pending.add(id);
     try {
       const result = await this.session.request(message.method, message.params);
-      if (!this.closed) {
+      if (result instanceof PanelTransfer) {
+        if (this.closed) { result.cancel(); return; }
+        try { this.port.postMessage({ version: 1, id, ok: true, result: result.value }, result.list); }
+        catch (error) { result.cancel(); throw error; }
+      } else if (!this.closed) {
         if (result instanceof Uint8Array) {
           const bytes = new Uint8Array(result);
           this.port.postMessage({ version: 1, id, ok: true, result: bytes }, [bytes.buffer]);
