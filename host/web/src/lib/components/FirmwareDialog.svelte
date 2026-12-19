@@ -32,7 +32,7 @@
 <style>
   .scrim { position: fixed; inset: 0; background: color-mix(in srgb, var(--bg) 60%, rgb(0 0 0 / 0.35)); backdrop-filter: blur(3px); display: grid; padding: 16px; z-index: 20; overflow-y: auto; }
   /* auto margins centre it and, unlike place-items, never push its top off a short screen */
-  .dialog { margin: auto; max-width: 560px; box-shadow: var(--shadow-lg); border-top: 5px solid var(--warn); padding: 26px; }
+  .dialog { margin: auto; max-width: 560px; box-shadow: var(--shadow-lg); padding: 30px; border-radius: 28px; }
   .tight { gap: 8px; }
-  .ico { display: inline-grid; place-items: center; width: 52px; height: 52px; border-radius: var(--r-sm); background: var(--warn-soft); color: var(--warn); }
+  .ico { display: inline-grid; place-items: center; width: 60px; height: 60px; border-radius: 50%; background: var(--warn-soft); color: var(--warn); }
 </style>

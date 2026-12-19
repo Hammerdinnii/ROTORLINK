@@ -22,8 +22,8 @@
 <style>
   .update {
     position: fixed; z-index: 15; right: 16px; bottom: max(16px, env(safe-area-inset-bottom, 0px)); max-width: 420px;
-    display: grid; gap: 10px; padding: 14px 16px; border-radius: var(--r);
-    background: var(--surface); border: 1px solid var(--accent); box-shadow: 0 10px 30px rgb(0 0 0 / 0.18);
+    display: grid; gap: 10px; padding: 16px 18px; border-radius: var(--r);
+    background: var(--surface); border: 1px solid var(--accent); box-shadow: var(--shadow-lg);
     font-size: 14px;
   }
   .room { height: 150px; }

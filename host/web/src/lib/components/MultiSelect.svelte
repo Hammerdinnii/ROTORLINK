@@ -55,9 +55,9 @@
   @media (max-width: 700px) { .trigger { min-height: 44px; font-size: 16px; } }
   .value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .value.placeholder { color: var(--muted); }
-  .panel { position: absolute; top: 100%; left: 0; z-index: 20; display: grid; gap: 1px; min-width: 100%; margin-top: 4px; padding: 4px;
+  .panel { position: absolute; top: 100%; left: 0; z-index: 20; display: grid; gap: 1px; min-width: 100%; margin-top: 6px; padding: 6px;
     border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); box-shadow: var(--shadow); }
-  .option { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; font-size: 14px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+  .option { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; font-size: 14px; font-weight: 500; white-space: nowrap; cursor: pointer; }
   .option:hover { background: var(--accent-soft); }
   .option input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
 </style>

@@ -64,30 +64,33 @@
 </div>
 
 <header class="top">
-  <div class="wrap top-in">
-    <a class="brand" href={resolve("/")}>
-      <!-- the goggles of docs/assets (tools/brand_assets.py), and the wordmark: LINK in the logo's blue -->
-      <img src={asset("logo.png")} alt="" width="54" height="32" />
-      <span class="word">ROTOR<span class="link">LINK</span></span>
-    </a>
-    <nav aria-label="Site">
-      <a href={resolve("/mods")} aria-current={here("/mods/")}>Mods</a>
-      <a href={resolve("/about")} aria-current={here("/about/")}>About</a>
-      <a class="hide-sm" href={REPO_URL}>Source</a>
-    </nav>
-    <!-- the app, always at the right end and the same size on every page; a green dot on its
-         corner says the mods run (out of the layout flow, so the header never moves) -->
-    <a class="app" href={resolve("/app")} aria-current={here("/app/") || here("/app/install/")}>
-      <Icon name={connection.connected ? "monitor" : "plug"} size={18} /> App
-      {#if running}<span class="dot live" title="The mods are running"></span><span class="sr">(the mods are running)</span>{/if}
-    </a>
+  <div class="wrap">
+    <!-- one floating bar: the brand, the pages, and the app at the right end -->
+    <div class="bar">
+      <a class="brand" href={resolve("/")}>
+        <!-- the goggles of docs/assets (tools/brand_assets.py), and the wordmark: LINK in the logo's blue -->
+        <img src={asset("logo.png")} alt="" width="54" height="32" />
+        <span class="word">ROTOR<span class="link">LINK</span></span>
+      </a>
+      <nav aria-label="Site">
+        <a href={resolve("/mods")} aria-current={here("/mods/")}>Mods</a>
+        <a href={resolve("/about")} aria-current={here("/about/")}>About</a>
+        <a class="hide-sm" href={REPO_URL}>Source</a>
+      </nav>
+      <!-- the app, always at the right end and the same size on every page; a green light on its
+           corner says the mods run (out of the layout flow, so the bar never moves) -->
+      <a class="app" href={resolve("/app")} aria-current={here("/app/") || here("/app/install/")}>
+        <Icon name={connection.connected ? "monitor" : "plug"} size={18} /> App
+        {#if running}<span class="dot live" title="The mods are running"></span><span class="sr">(the mods are running)</span>{/if}
+      </a>
+    </div>
   </div>
 </header>
 
 <main>{@render children()}</main>
 
-<footer>
-  <div class="wrap foot">
+<footer class="wrap">
+  <div class="foot night">
     <div class="foot-top">
       <a class="brand" href={resolve("/")}>
         <img src={asset("logo.png")} alt="" width="40" height="23" />
@@ -134,53 +137,57 @@
   .fw details[open] .why { display: none; }
   .fw strong { font-size: 16.5px; }
   .fw span { display: block; font-size: 14px; max-width: 90ch; padding: 4px 0 2px 36px; }
-  /* the header: a hairline below, a short accent tick above the brand */
-  .top { border-bottom: 1px solid var(--line); background: var(--bg); }
-  .top-in { display: flex; align-items: center; gap: 8px 28px; padding-block: 12px; min-height: 64px; }
+  /* the header: a floating bar, round at both ends */
+  .top { padding-top: 16px; }
+  .bar { display: flex; align-items: center; gap: 6px 22px; padding: 7px 7px 7px 20px; min-height: 60px; border-radius: var(--r-pill);
+    background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); }
   .brand { display: inline-flex; gap: 12px; align-items: center; color: var(--ink); text-decoration: none; flex: none; }
   .brand img { display: block; }
   /* the wordmark as on the logo: wide, light, LINK in the logo's blue */
-  .word { font: 450 20px/1 var(--f-display); font-stretch: 125%; letter-spacing: 0.03em; }
+  .word { font: 450 20px/1 var(--f-brand); font-stretch: 125%; letter-spacing: 0.03em; }
   .word .link { color: var(--accent-2); }
   nav { display: flex; gap: 2px; flex-wrap: nowrap; }
-  nav a { color: var(--muted); text-decoration: none; font-weight: 600; font-size: 14.5px; padding: 8px 12px; position: relative; transition: color 0.15s; }
-  nav a:hover { color: var(--ink); }
-  /* the page you are on: its name in ink, a bar under it on the header's hairline */
-  nav a[aria-current="page"] { color: var(--ink); }
-  nav a[aria-current="page"]::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: -13px; height: 2px; background: var(--accent); }
-  .app { margin-left: auto; position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 10px 22px; min-height: 42px; border-radius: var(--r-sm);
-    font-weight: 650; font-size: 15px; text-decoration: none; background: var(--accent); color: var(--accent-ink); border: 1px solid var(--accent);
-    transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s; }
-  .app:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
-  /* in the app: a ring in the page's colour, then the accent */
-  .app[aria-current="page"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
-  /* running: a bright green dot with a white rim on the button's corner */
-  .app .dot { position: absolute; top: -4px; right: -4px; color: #3ee08a; width: 10px; height: 10px; outline: 2px solid var(--bg); }
+  nav a { color: var(--muted); text-decoration: none; font-weight: 600; font-size: 14.5px; padding: 9px 14px; border-radius: var(--r-pill);
+    transition: color 0.15s, background-color 0.15s; }
+  nav a:hover { color: var(--ink); background: var(--surface-2); }
+  /* the page you are on: its name in ink, on a pill */
+  nav a[aria-current="page"] { color: var(--ink); background: var(--surface-2); }
+  .app { margin-left: auto; position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 10px 24px; min-height: 44px; border-radius: var(--r-pill);
+    font-weight: 650; font-size: 15px; text-decoration: none; background: var(--accent); color: var(--accent-ink);
+    transition: background-color 0.15s, box-shadow 0.15s; }
+  .app:hover { background: var(--accent-hover); box-shadow: var(--glow); }
+  /* in the app: a ring in the bar's colour, then the accent */
+  .app[aria-current="page"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+  /* running: a bright green light with a rim on the button's corner */
+  .app .dot { position: absolute; top: 0; right: 0; color: #3ee08a; width: 11px; height: 11px; outline: 2px solid var(--surface); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   main { min-height: 62vh; }
-  footer { border-top: 1px solid var(--line); margin-top: 72px; background: var(--surface-2); }
-  .foot { padding-block: 26px 28px; display: grid; gap: 18px; }
+  /* the footer: a night panel, as the home page's poster */
+  footer { margin-top: 72px; padding-bottom: 20px; }
+  .foot { padding: 28px 32px; display: grid; gap: 20px; border-radius: 28px; }
   .foot-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 32px; }
   .foot-top .word { font-size: 16px; }
-  .foot-nav { flex-wrap: wrap; gap: 4px 6px; }
-  .foot-nav a { padding: 6px 10px; font-size: 14px; }
+  .foot-nav { flex-wrap: wrap; gap: 4px; margin-right: -10px; }
+  .foot-nav a { padding: 7px 12px; font-size: 14px; }
   .foot-nav .ext { display: inline-flex; align-items: center; gap: 6px; }
   .fine a.plain { color: inherit; text-decoration: none; }
   .fine a.plain:hover { text-decoration: underline; }
-  .fine { font-size: 12.5px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .fine { font-size: 12.5px; padding-top: 18px; border-top: 1px solid var(--line); }
   @media (max-width: 600px) {
     .preview { font-size: 14px; padding-block: 4px; }
     .fw { padding-block: 10px; }
     .fw strong { font-size: 15px; }
     .fw span { font-size: 13.5px; }
     .fw summary { min-height: 44px; }
-    .top-in { padding-block: 8px; gap: 8px; min-height: 0; }
+    .top { padding-top: 10px; }
+    .bar { padding: 5px 5px 5px 14px; gap: 4px; min-height: 0; }
     /* touch targets: the brand and the nav links get the full 44 px row; the brand shrinks to its mark */
     .brand, nav a, .app { min-height: 44px; display: inline-flex; align-items: center; }
     .top .word { display: none; }
-    nav a { padding-inline: 10px; }
-    nav a[aria-current="page"]::after { bottom: -8px; left: 10px; right: 10px; }
-    .app { padding-inline: 16px; }
+    nav a { padding-inline: 12px; }
+    .app { padding-inline: 18px; }
+    .foot { padding: 22px 20px; border-radius: 22px; }
+    .foot-nav { margin-right: 0; margin-left: -12px; }
     .foot-nav a { min-height: 44px; display: inline-flex; align-items: center; }
   }
   @media (max-width: 720px) { .hide-sm { display: none !important; } }

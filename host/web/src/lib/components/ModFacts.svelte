@@ -30,7 +30,7 @@
 
 <style>
   .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; position: relative; z-index: 2; }
-  .fact { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 6px; background: var(--surface-2);
+  .fact { display: inline-flex; align-items: center; gap: 4px; padding: 4px 11px; border-radius: var(--r-pill); background: var(--surface-2);
     color: var(--muted); font-size: 12px; font-weight: 600; }
   .fact.warn { background: var(--warn-soft); color: var(--warn); }
   .link { color: var(--accent); text-decoration: none; }

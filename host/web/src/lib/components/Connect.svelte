@@ -28,13 +28,13 @@
   }
 </script>
 
-<!-- two panels: the link (the goggles, the cable, this device) with the button, and beside it
-     the checklist, or the stages while connecting -->
+<!-- one column: the night panel with the link (the goggles, the cable, this device) and the
+     button, and under it the checklist, or the stages while connecting -->
 <div class="connect">
-  <div class="card hud link-panel" class:busy={connecting} class:ask={app.needClick}>
+  <div class="link-panel night" class:busy={connecting} class:ask={app.needClick}>
     <div class="art" aria-hidden="true">
       <span class="end"><Icon name="goggles" size={34} /></span>
-      <span class="wire"></span>
+      <span class="cable" class:run={connecting}></span>
       <span class="end"><Icon name="monitor" size={30} /></span>
     </div>
     <div class="stack tight">
@@ -84,7 +84,7 @@
       <ol class="stages" aria-live="polite">
         {#each stages as [key, label], i (key)}
           <li class:done={i < at} class:now={i === at}>
-            <span class="mark">{#if i < at}<Icon name="check" size={14} />{/if}</span>{label}
+            <span class="mark">{#if i < at}<Icon name="check" size={14} />{:else if i === at}<span class="rotor"></span>{/if}</span>{label}
           </li>
         {/each}
       </ol>
@@ -129,51 +129,48 @@ sudo udevadm control --reload</pre>
 </div>
 
 <style>
-  .connect { display: grid; gap: 20px; max-width: 1000px; margin-inline: auto; width: 100%; align-items: start; }
-  @media (min-width: 860px) { .connect { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
-  .link-panel { padding: 28px; gap: 20px; box-shadow: var(--shadow-lg); }
-  .sequence { padding: 26px; gap: 16px; }
-  .tight { gap: 4px; }
-  /* the link: both ends in cut-corner tiles on an instrument grid, the cable between them; it
-     carries a running light while connecting and turns amber when a click is needed */
-  .art { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 14px; padding: 26px 22px; border-radius: var(--r-sm);
-    border: 1px solid var(--line); background:
-      linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 22px 22px, linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0 / 22px 22px,
-      radial-gradient(90% 120% at 50% 50%, var(--accent-soft), transparent 70%), var(--surface-2); }
-  .end { display: inline-grid; place-items: center; width: 68px; height: 68px; color: var(--accent); background: var(--surface);
-    border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
-    clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 12px, 100% calc(100% - 12px), calc(100% - 12px) 100%, 12px 100%, 0 calc(100% - 12px), 0 12px); }
-  .wire { height: 2px; background: repeating-linear-gradient(90deg, var(--line-strong) 0 8px, transparent 8px 14px); position: relative; overflow: hidden; }
-  .busy .wire { background: color-mix(in srgb, var(--accent) 35%, transparent); }
-  .busy .wire::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 30%; background: var(--grad); animation: run 1.1s linear infinite; }
-  .ask .wire { background: var(--warn); }
-  .ask .end:last-child { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); }
-  @keyframes run { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
-  /* the checklist: a row each, the number large in the display face, split by hairlines */
-  .how { list-style: none; margin: 0; padding: 0; display: grid; counter-reset: step; }
-  .how li { counter-increment: step; display: grid; grid-template-columns: 46px 1fr; gap: 12px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
-  .how li:last-child { border-bottom: 1px solid var(--line); }
-  .how li::before { content: counter(step, decimal-leading-zero); font: 600 24px/1 var(--f-display); font-stretch: 118%; color: var(--accent); letter-spacing: 0.02em; }
-  .stages { list-style: none; margin: 0; padding: 0; display: grid; color: var(--muted); }
-  .stages li { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
-  .stages li:last-child { border-bottom: 1px solid var(--line); }
-  .mark { width: 22px; height: 22px; border-radius: var(--r-tag); border: 2px solid var(--line-strong); display: inline-grid; place-items: center; flex: none; }
+  .connect { display: grid; gap: 18px; max-width: 680px; margin-inline: auto; width: 100%; }
+  .link-panel { display: grid; gap: 22px; padding: 34px; border-radius: 32px; min-width: 0; }
+  .sequence { padding: 28px 30px; gap: 16px; border-radius: 28px; }
+  .tight { gap: 8px; justify-items: start; }
+  .link-panel h2 { font-size: clamp(26px, 4vw, 36px); }
+  .link-panel .row .big { min-width: 220px; }
+  /* the link: both ends as lit discs, the cable between them; light runs down it while
+     connecting, and it turns amber when a click is needed */
+  .art { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0; padding: 14px 6px 6px; }
+  .end { display: inline-grid; place-items: center; width: 76px; height: 76px; border-radius: 50%; color: var(--accent);
+    background: var(--accent-soft); box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 12%, transparent), 0 0 34px color-mix(in srgb, var(--accent) 30%, transparent); }
+  .art .cable { margin-inline: -2px; }
+  .ask .cable { background: var(--warn); }
+  .ask .end:last-child { color: var(--warn); background: var(--warn-soft);
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--warn) 14%, transparent); }
+  /* the checklist: a row each behind its number on a disc */
+  .how { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; counter-reset: step; }
+  .how li { counter-increment: step; display: grid; grid-template-columns: 36px 1fr; gap: 14px; align-items: center; }
+  .how li::before { content: counter(step); display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%;
+    font: 750 15px/1 var(--f-display); background: var(--accent-soft); color: var(--accent); }
+  .stages { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; color: var(--muted); }
+  .stages li { display: flex; gap: 14px; align-items: center; }
+  .mark { width: 36px; height: 36px; border-radius: 50%; background: var(--surface-2); display: inline-grid; place-items: center; flex: none; }
   .done { color: var(--ink); }
-  .done .mark { background: var(--ok); border-color: var(--ok); color: var(--surface); }
+  .done .mark { background: var(--ok); color: var(--surface); }
   .now { color: var(--ink); font-weight: 620; }
-  .now .mark { border-color: var(--accent); border-top-color: transparent; animation: spin 0.9s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
+  .now .mark { background: var(--accent-soft); color: var(--accent); }
   .ask-text { margin: 0; }
-  .help { display: grid; gap: 4px; }
+  .help { display: grid; gap: 8px; padding-top: 4px; }
+  /* each answer in a soft box of its own */
+  .help details { padding: 12px 16px; border-radius: 16px; background: var(--surface-2); }
+  .help summary { font-size: 14.5px; }
   .live { display: grid; gap: 8px; }
   .live .log { max-height: 240px; }
   .live .link { justify-self: start; }
-  .help p { padding: 6px 0 4px; }
-  .cmd { margin: 6px 0 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
+  .help p { padding: 8px 0 2px; }
+  .cmd { margin: 6px 0 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
   @media (max-width: 600px) {
-    .link-panel, .sequence { padding: 20px; }
+    .link-panel { padding: 24px 20px; border-radius: 26px; }
+    .sequence { padding: 22px 20px; }
     .connect .big { width: 100%; }
-    .art { padding: 18px 14px; }
-    .end { width: 56px; height: 56px; }
+    .end { width: 62px; height: 62px; }
+    .help details { padding: 4px 14px; }
   }
 </style>

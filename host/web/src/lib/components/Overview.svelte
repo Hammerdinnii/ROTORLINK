@@ -98,42 +98,42 @@
   const titles = { running: "Mods online", starting: "Mods starting", paused: "Mods on hold", stopped: "Mods off", lost: "Goggles not answering" };
 </script>
 
-<div class="deck-layout">
-  <!-- the flight deck: what the goggles do and the controls for it, beside the mods on wide
-       screens, a bar above them on narrow ones -->
-  <aside class="plate status deck {phase}" aria-label="Goggles">
-    <span class="eyebrow">Goggles</span>
-    <div class="lead">
+<div class="overview">
+  <!-- what the goggles do and the controls for it, in one band above the mods -->
+  <section class="card status {phase}" aria-label="Goggles">
+    <div class="head">
       <span class="state"><span class="dot" class:live={phase === "running"}></span></span>
-      <h2>{titles[phase]}</h2>
-    </div>
-    <p class="muted desc">
-      {#if phase === "lost"}This page lost the goggles: the cable, the USB port, or another program
-      took them over. The mods keep running on them, and the page picks the goggles up again by
-      itself once they are back.
-      {:else if phase === "running"}They are in the goggles' menu{s?.ram ? " until the goggles restart (this is a try)" : app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
-      {:else if phase === "starting"}The goggles' menu is coming back with the mods in it.
-      {:else if phase === "paused"}Start at power-on is set to never (<code>rl boot never</code>): no mods start, here or at power-on.
-      {:else}The goggles are on their stock menu. Start the mods to bring them back.{/if}
-    </p>
-    <div class="row acts">
-      {#if phase === "lost"}
-        <button class="primary" onclick={app.reconnect} disabled={!!app.busy}><Icon name="plug" size={18} /> Reconnect</button>
-      {:else if phase === "paused"}
-        <button class="primary" onclick={() => app.safeMode(false)} disabled={!!app.busy}><Icon name="play" size={18} /> Resume mods</button>
-      {:else if phase === "stopped"}
-        <button class="primary" onclick={app.start} disabled={!!app.busy}><Icon name="play" size={18} /> Start mods</button>
-      {:else}
-        <button onclick={app.restart} disabled={!!app.busy}><Icon name="refresh" size={18} /> Restart</button>
-        <button onclick={app.stop} disabled={!!app.busy}><Icon name="stop" size={18} /> Stop</button>
-      {/if}
+      <div class="what">
+        <span class="eyebrow">Goggles</span>
+        <h2>{titles[phase]}</h2>
+        <p class="muted desc">
+          {#if phase === "lost"}This page lost the goggles: the cable, the USB port, or another program
+          took them over. The mods keep running on them, and the page picks the goggles up again by
+          itself once they are back.
+          {:else if phase === "running"}They are in the goggles' menu{s?.ram ? " until the goggles restart (this is a try)" : app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
+          {:else if phase === "starting"}The goggles' menu is coming back with the mods in it.
+          {:else if phase === "paused"}Start at power-on is set to never (<code>rl boot never</code>): no mods start, here or at power-on.
+          {:else}The goggles are on their stock menu. Start the mods to bring them back.{/if}
+        </p>
+      </div>
+      <div class="row acts">
+        {#if phase === "lost"}
+          <button class="primary" onclick={app.reconnect} disabled={!!app.busy}><Icon name="plug" size={18} /> Reconnect</button>
+        {:else if phase === "paused"}
+          <button class="primary" onclick={() => app.safeMode(false)} disabled={!!app.busy}><Icon name="play" size={18} /> Resume mods</button>
+        {:else if phase === "stopped"}
+          <button class="primary" onclick={app.start} disabled={!!app.busy}><Icon name="play" size={18} /> Start mods</button>
+        {:else}
+          <button onclick={app.restart} disabled={!!app.busy}><Icon name="refresh" size={18} /> Restart</button>
+          <button onclick={app.stop} disabled={!!app.busy}><Icon name="stop" size={18} /> Stop</button>
+        {/if}
+      </div>
     </div>
     {#if app.finalCheck && app.progress}<Working slim />{/if}
-    <!-- the readouts of an instrument panel: a name in small capitals over its reading -->
     <ul class="readouts">
-      <li class:warn={!fwOk}><Icon name={fwOk ? "check" : "alert"} size={16} /><span class="k">Firmware</span>
+      <li class:warn={!fwOk}><span class="ri"><Icon name={fwOk ? "check" : "alert"} size={16} /></span><span class="k">Firmware</span>
         <span class="v">{app.fw?.version ?? "unknown"}{fwOk ? "" : " · untested"}</span></li>
-      <li><Icon name="chip" size={16} /><span class="k">ROTORLINK</span>
+      <li><span class="ri"><Icon name="chip" size={16} /></span><span class="k">ROTORLINK</span>
         <span class="v">{s?.version ?? ""}{s?.ram ? " · try" : ""}</span>{#if s?.ram}
           <button class="link" onclick={app.endTry} disabled={!!app.busy}
             title="Ends the temporary install now, as a restart would: the stock UI comes back and the installed version on the goggles is current again.">End try</button>{/if}</li>
@@ -141,29 +141,29 @@
         {@const b = s.battery}
         {@const temp = (b.temp_c10 / 10).toFixed(1)}
         <li class:warn={b.soc <= 15 && !b.charging}
-          title="The goggles' own battery: {b.soc} %{b.charging ? ", charging" : ""}, {temp} °C (the pack's MCU report)"><Icon name={b.charging ? "bolt" : "goggles"} size={16} /><span class="k">Battery</span>
+          title="The goggles' own battery: {b.soc} %{b.charging ? ", charging" : ""}, {temp} °C (the pack's MCU report)"><span class="ri"><Icon name={b.charging ? "bolt" : "goggles"} size={16} /></span><span class="k">Battery</span>
           <span class="v">{b.soc} %{b.charging ? " · charging" : ""}</span></li>
       {/if}
       {#if sd}
         {@const low = sd.freeKb < sd.totalKb * 0.05}
-        <li class:warn={low} title="SD card: {formatKb(sd.freeKb)} free of {formatKb(sd.totalKb)}"><Icon name={low ? "alert" : "check"} size={16} /><span class="k">SD card</span>
+        <li class:warn={low} title="SD card: {formatKb(sd.freeKb)} free of {formatKb(sd.totalKb)}"><span class="ri"><Icon name={low ? "alert" : "check"} size={16} /></span><span class="k">SD card</span>
           <span class="v">{formatKb(sd.freeKb)} free</span></li>
       {/if}
       <li class="conn" class:warn={app.lost}
         title={app.lost ? "No answer right now: the cable, this computer's USB port or another program on it. Nothing on the goggles changes."
           : app.link ? "Over the control link: no ADB in use" : "Over ADB"}>
-        <Icon name={app.lost ? "unlink" : "plug"} size={16} /><span class="k">USB</span>
+        <span class="ri"><Icon name={app.lost ? "unlink" : "plug"} size={16} /></span><span class="k">USB</span>
         <span class="v">{app.lost ? "no answer" : app.dev ? "ADB" : "control link"}</span>
         <button class="link" onclick={app.disconnect} disabled={!!app.busy}
           title="Lets go of USB/ADB so other programs can use the goggles. Nothing on them changes.">Disconnect</button></li>
       {#if app.usbStock}
-        <li class="warn" title="PC apps (eyepiece-pc, the PC Display panel) need the ROTORLINK USB mode. A power-on start enters it by itself; this does it now, until the goggles restart."><Icon name="alert" size={16} /><span class="k">USB mode</span>
+        <li class="warn" title="PC apps (eyepiece-pc, the PC Display panel) need the ROTORLINK USB mode. A power-on start enters it by itself; this does it now, until the goggles restart."><span class="ri"><Icon name="alert" size={16} /></span><span class="k">USB mode</span>
           <span class="v">DJI</span>
           <button class="link" onclick={app.switchUsb} disabled={!!app.busy}>Switch for PC apps</button></li>
       {/if}
     </ul>
     <BootStart />
-  </aside>
+  </section>
 
   <div class="stack main">
   {#if app.progress && app.op && (app.op.kind === "restart" || app.op.kind === "save")}<Working compact />{/if}
@@ -251,7 +251,7 @@
     {#if installedMods.length}
       <div class="mods-layout">
         <aside class="mods-rail">
-          <div class="mods-list plate" role="listbox" aria-label="Installed mods">
+          <div class="mods-list" role="listbox" aria-label="Installed mods">
             {#each installedMods as m (m.id)}
               {@const active = m.id === selectedId}
               <button type="button" class="mod-item" class:active role="option" aria-selected={active}
@@ -293,7 +293,7 @@
     <Logs />
   {:else}
     <div class="stack">
-      <div class="plate">
+      <div class="card">
         <div class="row between">
           <div class="stack tight">
             <h3>Developer mode</h3>
@@ -304,7 +304,7 @@
       </div>
       {#if app.devMode}<Developer />{/if}
       <SystemStats {info} />
-      <div class="plate danger-zone">
+      <div class="card danger-zone">
         <h3>Uninstall</h3>
         <p class="muted small">Takes ROTORLINK off the goggles and brings back their stock menu. Your settings and pictures stay unless you remove them as well.</p>
         {#if !confirmRemove}
@@ -325,94 +325,86 @@
 </div>
 
 <style>
-  /* the deck beside the mods on wide screens, kept in view while the mods scroll */
-  .deck-layout { display: grid; gap: 22px; align-items: start; }
+  .overview { display: grid; gap: 22px; }
   .main { min-width: 0; }
-  @media (min-width: 980px) {
-    .deck-layout { grid-template-columns: 300px minmax(0, 1fr); }
-    .deck { position: sticky; top: 16px; max-height: calc(100dvh - 32px); overflow-y: auto; scrollbar-width: thin; }
-  }
-  /* the phase's colour: the corner marks and a wash from the top left corner */
-  .status { --tone: var(--line-strong); --cut: 22px; --lit: var(--tone); --edge: color-mix(in srgb, var(--tone) 30%, var(--line)); padding: 22px;
-    --fill: radial-gradient(120% 70% at 0% 0%, color-mix(in srgb, var(--tone) 13%, transparent), transparent 60%), var(--surface); }
+  /* the status band: the phase as a lamp beside its title, the controls at the right, the
+     readings as tiles under them; the lamp's colour washes in from its corner */
+  .status { --tone: var(--line-strong); gap: 20px; padding: 26px 28px; border-radius: 28px;
+    background: radial-gradient(60% 120% at 0% 0%, color-mix(in srgb, var(--tone) 12%, transparent), transparent 70%), var(--surface); }
   .status.running { --tone: var(--ok); }
   .status.starting { --tone: var(--accent); }
   .status.paused, .status.lost { --tone: var(--warn); }
-  .lost .state { background: var(--warn-soft); color: var(--warn); }
-  .lead { display: flex; gap: 14px; align-items: center; min-width: 0; }
-  .lead h2 { margin: 0; font-size: 1.4rem; line-height: 1.15; }
-  .desc { margin: 0; font-size: 13.5px; }
-  .state { display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: var(--r-sm); flex: none; background: var(--surface-2); color: var(--muted); }
-  .running .state { background: var(--ok-soft); color: var(--ok); box-shadow: 0 0 0 5px color-mix(in srgb, var(--ok) 10%, transparent), 0 0 22px color-mix(in srgb, var(--ok) 30%, transparent); }
+  .head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 20px; align-items: center; }
+  .what { display: grid; gap: 4px; min-width: 0; justify-items: start; }
+  .what h2 { margin: 0; }
+  .desc { margin: 0; font-size: 14.5px; max-width: 70ch; }
+  .state { display: inline-grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; flex: none; background: var(--surface-2); color: var(--muted); }
+  .running .state { background: var(--ok-soft); color: var(--ok); box-shadow: 0 0 0 7px color-mix(in srgb, var(--ok) 9%, transparent), 0 0 30px color-mix(in srgb, var(--ok) 28%, transparent); }
   .starting .state { background: var(--accent-soft); color: var(--accent); }
-  .paused .state { background: var(--warn-soft); color: var(--warn); }
-  .state .dot { width: 14px; height: 14px; }
+  .paused .state, .lost .state { background: var(--warn-soft); color: var(--warn); }
+  .state .dot { width: 18px; height: 18px; }
   .starting .dot { animation: blink 1.2s ease-in-out infinite; }
   @keyframes blink { 50% { opacity: 0.35; } }
   .tight { gap: 4px; }
-  .acts { gap: 8px; }
-  .acts button { flex: 1 1 0; }
-  /* readouts: a name in small capitals over its reading, an action at the right */
-  .readouts { list-style: none; margin: 0; padding: 0; display: grid; border-top: 1px solid var(--line); }
-  .readouts li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; column-gap: 12px; row-gap: 1px; align-items: center;
-    padding: 9px 0; border-bottom: 1px solid var(--line); }
-  .readouts li > :global(svg) { grid-column: 1; grid-row: 1 / span 2; color: var(--accent); }
-  .k { grid-column: 2; grid-row: 1; font: 600 11px/1.2 var(--f-display); font-stretch: 118%; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
-  .v { grid-column: 2; grid-row: 2; font: 600 13px/1.35 var(--f-mono); color: var(--ink); overflow-wrap: anywhere; }
-  .readouts .link { grid-column: 3; grid-row: 1 / span 2; font-size: 13px; font-family: var(--f-ui); }
-  .readouts li.warn { background: var(--warn-soft); margin-inline: -10px; padding-inline: 10px; border-radius: var(--r-sm); }
-  .readouts li.warn > :global(svg), .readouts li.warn .k, .readouts li.warn .v { color: var(--warn); }
-  /* narrow screens: a bar above the mods, the readouts side by side in as many columns as fit */
-  @media (max-width: 979px) {
-    .deck { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 18px; }
-    .deck > :global(*) { grid-column: 1 / -1; }
-    .deck > .lead { grid-column: 1; }
-    .deck > .acts { grid-column: 2; grid-row: 2 / span 2; align-self: center; }
-    .deck > .desc { grid-column: 1; }
-    .readouts { grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); column-gap: 18px; }
-    .readouts li.warn { margin-inline: 0; padding-inline: 8px; }
+  .acts { gap: 8px; flex-wrap: nowrap; }
+  /* a tile per reading: its icon on a disc, the name over the value, an action at the right */
+  .readouts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+  .readouts li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px; row-gap: 0; align-items: center;
+    padding: 10px 16px 10px 10px; border-radius: 18px; background: var(--surface-2); flex: 1 1 auto; }
+  .ri { grid-column: 1; grid-row: 1 / span 2; display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--surface); color: var(--accent); }
+  .k { grid-column: 2; grid-row: 1; font-size: 12.5px; line-height: 1.3; font-weight: 550; color: var(--muted); }
+  .v { grid-column: 2; grid-row: 2; font-size: 14.5px; line-height: 1.3; font-weight: 650; color: var(--ink); overflow-wrap: anywhere; }
+  .readouts .link { grid-column: 3; grid-row: 1 / span 2; font-size: 13px; }
+  .readouts li.warn { background: var(--warn-soft); }
+  .readouts li.warn .ri, .readouts li.warn .k, .readouts li.warn .v { color: var(--warn); }
+  @media (max-width: 760px) {
+    .head { grid-template-columns: auto minmax(0, 1fr); }
+    .acts { grid-column: 1 / -1; flex-wrap: wrap; }
+    .acts button { flex: 1 1 0; }
   }
-  .mods-layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 18px; align-items: start; }
+  .mods-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 18px; align-items: start; }
   .mods-rail { display: grid; gap: 10px; }
-  .mods-list { --cut: 14px; gap: 4px; max-height: 62vh; overflow-y: auto; padding: 6px; }
-  .mod-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 10px 12px;
-    border-radius: var(--r-sm); border: 1px solid transparent; background: transparent; color: var(--ink); min-height: 44px; justify-content: flex-start; }
+  .mods-list { display: grid; gap: 4px; max-height: 62vh; overflow-y: auto; padding: 8px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); }
+  .mod-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px 12px 8px 8px;
+    border-radius: 14px; border: 1px solid transparent; background: transparent; color: var(--ink); min-height: 52px; justify-content: flex-start; }
   .mod-item:hover:not(:disabled) { background: var(--surface-2); border-color: transparent; color: var(--ink); }
-  .mod-item.active { background: var(--accent-soft); border-color: transparent; color: var(--accent); box-shadow: inset 3px 0 var(--accent); }
-  .mod-ico { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: var(--r-sm); flex: none;
+  .mod-item:active:not(:disabled) { transform: none; }
+  .mod-item.active, .mod-item.active:hover:not(:disabled) { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+  .mod-ico { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; flex: none;
     background: var(--surface-2); color: var(--muted); }
-  .mod-item.active .mod-ico { background: var(--surface); color: var(--accent); }
+  .mod-item.active .mod-ico { background: var(--accent); color: var(--accent-ink); }
   .mod-meta { display: grid; min-width: 0; flex: 1; gap: 1px; }
-  .mod-name { font-weight: 640; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mod-name { font-weight: 650; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mod-ver { font-size: 12px; font-weight: 500; }
-  .unsaved-dot { width: 8px; height: 8px; border-radius: 2px; background: var(--warn); flex: none; }
+  .unsaved-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); flex: none; }
   .add-mods { width: 100%; }
   .mods-detail { min-width: 0; }
   .mods-pane.hidden { display: none; }
   @media (max-width: 760px) {
     .mods-layout { grid-template-columns: 1fr; }
-    .mods-list { max-height: 220px; }
+    .mods-list { max-height: 240px; }
   }
-  /* scrolls sideways if it must, never up and down: the line is a shadow, the indicator and the
-     focus ring stay inside the bar (overflow-x: auto makes the y axis scroll on any overhang) */
-  .console { display: grid; gap: 16px; }
+  .console { display: grid; gap: 18px; }
   .pane { display: grid; gap: 16px; align-content: start; min-width: 0; }
-  .tabs { display: flex; gap: 4px; box-shadow: inset 0 -1px var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-  .tabs button { background: none; border: none; border-radius: 0; padding: 12px 18px; color: var(--muted); min-height: 46px; position: relative; flex: none;
-    font: 600 15px/1 var(--f-display); font-stretch: 112%; letter-spacing: 0.02em; }
+  /* the tabs: one capsule, the open tab a lighter capsule inside it; scrolls sideways if it
+     must (overflow-x: auto makes the y axis scroll on any overhang, so that one is hidden) */
+  .tabs { display: flex; gap: 4px; justify-self: start; max-width: 100%; padding: 5px; border-radius: var(--r-pill); background: var(--surface-2); border: 1px solid var(--line);
+    overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .tabs button { background: none; border: none; border-radius: var(--r-pill); padding: 9px 20px; color: var(--muted); min-height: 42px; flex: none; font-weight: 650; box-shadow: none; }
   .tabs button:focus-visible { outline-offset: -2px; }
-  .tabs button::after { content: ""; position: absolute; inset: auto 8px 0; height: 3px; background: var(--grad); transform: scaleX(0); transition: transform 0.2s; }
-  .tabs button:hover:not(:disabled) { color: var(--ink); background: color-mix(in srgb, var(--accent-soft) 60%, transparent); }
-  .tabs button.active { color: var(--accent); }
-  .tabs button.active::after { transform: scaleX(1); }
-  .empty { justify-items: center; text-align: center; padding: 32px; }
-  .empty .ico { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--muted); }
+  .tabs button:hover:not(:disabled) { color: var(--ink); background: none; }
+  .tabs button.active { color: var(--ink); background: var(--surface); box-shadow: var(--shadow); }
+  .tabs button.active :global(svg) { color: var(--accent); }
+  .empty { justify-items: center; text-align: center; padding: 40px 32px; }
+  .empty .ico { display: inline-grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--surface-2); color: var(--muted); }
   .upd ul, .down ul { margin: 0; padding-left: 20px; }
-  .danger-zone { --edge: color-mix(in srgb, var(--bad) 35%, var(--line)); --lit: var(--bad); }
+  .danger-zone { border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); }
   @media (max-width: 600px) {
-    .state { width: 36px; height: 36px; }
-    .lead { gap: 12px; }
-    .deck > .acts { grid-column: 1 / -1; grid-row: auto; }
-    .status { padding: 18px; }
+    .state { width: 48px; height: 48px; }
+    .state .dot { width: 14px; height: 14px; }
+    .head { column-gap: 14px; }
+    .status { padding: 20px 18px; border-radius: var(--r); }
+    .tabs { justify-self: stretch; }
+    .tabs button { flex: 1 1 auto; padding-inline: 12px; }
   }
 </style>

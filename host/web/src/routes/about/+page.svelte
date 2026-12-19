@@ -15,9 +15,9 @@
   </div>
 </header>
 
-<div class="wrap"><div class="plate doc">
-  <section>
-    <h2><span class="n">01</span>Copyright</h2>
+<div class="wrap doc">
+  <section class="card wide">
+    <h2>Copyright</h2>
     <div class="body">
       <p>Copyright (C) 2026 Hammerdinnii and ROTORLINK contributors.</p>
       <!-- toolya's attribution must stay here word for word (its AGPL section 7(b) term, see NOTICE) -->
@@ -32,8 +32,8 @@
     </div>
   </section>
 
-  <section>
-    <h2><span class="n">02</span>License</h2>
+  <section class="card">
+    <h2>License</h2>
     <div class="body">
       <p>
         ROTORLINK is free software: you can redistribute it and/or modify it under the terms of the GNU
@@ -44,34 +44,33 @@
     </div>
   </section>
 
-  <section>
-    <h2><span class="n">03</span>Source code</h2>
+  <section class="card">
+    <h2>Source code</h2>
     <div class="body">
       <p>{#if SOURCE_URL}<a href={SOURCE_URL}>{SOURCE_URL}</a>{:else}Published with every release of this site{/if}.</p>
       <p class="small muted">Questions and bug reports: <a href="{REPO_URL}/issues">GitHub issues</a>.</p>
     </div>
   </section>
 
-  <section>
-    <h2><span class="n">04</span>Trademarks</h2>
+  <section class="card wide quiet">
+    <h2>Trademarks</h2>
     <div class="body">
       <p class="muted">Not affiliated with, authorized, or endorsed by DJI. DJI, Goggles 3, and related
         product names are trademarks of SZ DJI Technology Co., Ltd.</p>
     </div>
   </section>
-</div></div>
+</div>
 
 <style>
-  /* a data sheet: each section a numbered row, its name on the left, the text on the right */
-  .wrap > .doc { --cut: 24px; display: grid; padding: 4px 32px; margin-top: 32px; }
-  section { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 12px 40px; padding-block: 28px; }
-  section + section { border-top: 1px solid var(--line); }
-  section h2 { display: flex; gap: 14px; align-items: baseline; font-size: 13px; font-weight: 600; font-stretch: 118%; letter-spacing: 0.14em;
-    text-transform: uppercase; color: var(--muted); padding-top: 4px; }
-  .n { font: 400 22px/1 var(--f-display); font-stretch: 120%; letter-spacing: 0; color: var(--accent); }
-  .body { display: grid; gap: 12px; max-width: 70ch; }
-  @media (max-width: 700px) {
-    .wrap > .doc { padding: 0 20px; margin-top: 20px; }
-    section { grid-template-columns: 1fr; padding-block: 22px; }
+  /* four cards: the copyright across, license and source side by side, the trademarks on paper */
+  .doc { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 32px; }
+  section { padding: 30px 32px; gap: 14px; border-radius: 24px; }
+  .wide { grid-column: 1 / -1; }
+  .quiet { background: var(--surface-2); border-color: transparent; box-shadow: none; }
+  section h2 { font-size: 21px; }
+  .body { display: grid; gap: 12px; max-width: 76ch; }
+  @media (max-width: 760px) {
+    .doc { grid-template-columns: 1fr; margin-top: 22px; }
+    section { padding: 22px 20px; }
   }
 </style>

@@ -1,7 +1,7 @@
 <script lang="ts">
   // "Start automatically at power-on": the one switch that makes the mods persistent, with
   // when it turns itself off, the last boot and the failed-start counter. The text is
-  // host/core's (the CLI prints the same). It sits inside the status card ("Mods online").
+  // host/core's (the CLI prints the same). It sits inside the status band ("Mods online").
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
@@ -99,19 +99,23 @@
 {/if}
 
 <style>
-  .boot { display: grid; gap: 14px; padding-top: 18px; border-top: 1px solid var(--line); }
-  .top { align-items: flex-start; flex-wrap: nowrap; }
-  .title { display: flex; gap: 14px; align-items: flex-start; min-width: 0; }
-  .tight { gap: 4px; }
-  .ico { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--muted); flex: none; }
+  .boot { display: grid; gap: 14px; padding-top: 20px; border-top: 1px solid var(--line); }
+  .top { align-items: center; flex-wrap: nowrap; }
+  .title { display: flex; gap: 14px; align-items: center; min-width: 0; }
+  .tight { gap: 2px; }
+  .ico { display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--surface-2); color: var(--muted); flex: none; }
   .on .ico { background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: var(--glow); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .facts { display: flex; flex-wrap: wrap; gap: 10px 32px; padding: 12px 14px; background: var(--surface-2); border-radius: var(--r-sm); }
+  .facts { display: flex; flex-wrap: wrap; gap: 10px 32px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 16px; }
   .facts > div { display: grid; gap: 4px; }
-  .k { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 650; }
+  .k { font-size: 12.5px; color: var(--muted); font-weight: 550; }
   .v { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
   .rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px 24px; font-size: 14px; }
   h4 { margin: 0 0 4px; font-size: 13.5px; font-weight: 680; }
   ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; color: var(--muted); }
   div > .link { justify-self: start; }
+  @media (max-width: 600px) {
+    .top, .title { align-items: flex-start; }
+    .ico { width: 38px; height: 38px; }
+  }
 </style>

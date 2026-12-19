@@ -54,7 +54,7 @@
   }
 </script>
 
-<div class="plate logs">
+<div class="card logs">
   <div class="row">
     <select id="log-source" bind:value={source} aria-label="Log">
       <option value="rotorlink">ROTORLINK log</option>
@@ -83,7 +83,5 @@
 </div>
 
 <style>
-  /* the log as a screen: dark in either scheme, a lit edge on the left, faint scan lines */
-  .logs pre.log { border: none; border-left: 3px solid var(--accent); border-radius: 0; min-height: 140px;
-    background: repeating-linear-gradient(0deg, transparent 0 2px, color-mix(in srgb, var(--accent) 4%, transparent) 2px 3px), var(--surface-2); }
+  .logs pre.log { min-height: 140px; }
 </style>

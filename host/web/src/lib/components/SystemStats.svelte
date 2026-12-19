@@ -21,7 +21,7 @@
 </script>
 
 {#if rows.length}
-  <div class="plate sys">
+  <div class="card sys">
     <h3>Memory and storage</h3>
     <div class="rows small">
       {#each rows as r (r.label)}
@@ -35,12 +35,10 @@
 {/if}
 
 <style>
-  .sys { gap: 10px; }
-  .rows { display: grid; grid-template-columns: max-content minmax(60px, 1fr) minmax(0, max-content); gap: 6px 14px; align-items: center; }
-  /* a segmented gauge, as on the install's progress dial */
-  .bar { height: 10px; background: repeating-linear-gradient(90deg, var(--surface-2) 0 6px, transparent 6px 8px); }
-  .bar span { display: block; height: 100%; background: var(--accent);
-    -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px); mask-image: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px); }
+  .sys { gap: 14px; }
+  .rows { display: grid; grid-template-columns: max-content minmax(60px, 1fr) minmax(0, max-content); gap: 10px 16px; align-items: center; }
+  .bar { height: 10px; border-radius: var(--r-pill); background: var(--surface-2); overflow: hidden; }
+  .bar span { display: block; height: 100%; min-width: 10px; border-radius: inherit; background: var(--accent); }
   .bar.warn span { background: var(--warn); }
   .bar.bad span { background: var(--bad); }
   @media (max-width: 600px) {

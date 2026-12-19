@@ -307,5 +307,5 @@
   iframe { width: 100%; border: 0; display: block; }
   /* laid out at a realistic size but out of flow until the first height arrives, so the page doesn't jump */
   iframe.pending { position: absolute; visibility: hidden; pointer-events: none; }
-  .confirm { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-sm); }
+  .confirm { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; }
 </style>

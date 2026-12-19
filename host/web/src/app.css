@@ -1,102 +1,142 @@
-/* ROTORLINK — one sheet, tokens first. Headings and the wordmark are set in Saira (OFL; subset in
-   lib/fonts, listed in THIRD-PARTY-NOTICES), text in the system's own font: the site makes no
-   third-party requests. The look is an instrument panel: square corners, hairlines, small capitals
-   for labels. The logo's colours: its antennas' sky blue is the accent (actions, focus, progress),
-   as on the goggles, and the blue of its LINK the partner in gradients (--grad), over the navy of
-   its background; amber warns, vermilion means trouble, green means running. The dark scheme is
-   the goggles' palette itself. Every text/background pair below is WCAG AA (4.5:1) in both
-   schemes, white or --accent-ink on either end of --grad included.
+/* ROTORLINK — one sheet, tokens first. Text and headings are set in Onest, the wordmark in Saira
+   as on the logo (both OFL; subsets in lib/fonts, listed in THIRD-PARTY-NOTICES): the site makes
+   no third-party requests. The look takes its two motions from the name: what waits spins as a
+   rotor (.rotor), what connects or progresses runs along a cable (.cable). Shapes are soft
+   (capsule buttons, round marks, large radii) on warm paper in the light scheme and on the logo's
+   night blue in the dark one; .night is that dark scheme as a panel in either (the home page's
+   poster, the connect panel, the footer), where the goggles' lenses glow as on the logo. The
+   lenses' blue is the accent (actions, focus, progress); amber warns, red means trouble, green
+   means running. Every text/background pair below is WCAG AA (4.5:1) in both schemes, --accent-ink
+   on either end of --grad included.
    lib/pwa.ts copies bg, warn and warn-soft (a test keeps them equal). */
 :root {
-  --bg: #eef1f6;
+  --bg: #f3f1ec;
   --surface: #ffffff;
-  --surface-2: #e2e7ef;
-  --ink: #0c141f;
-  --muted: #475364;
-  --line: #d3dae5;
-  --line-strong: #b2bdcd;
-  --accent: #0a679c;
-  --accent-2: #1a5fc4;
+  --surface-2: #eae7df;
+  --ink: #14161a;
+  --muted: #595e68;
+  --line: #e2ded5;
+  --line-strong: #beb8aa;
+  --accent: #1a56db;
+  --accent-2: #2467f0;
   --accent-ink: #ffffff;
-  --accent-soft: #d6e6f0;
-  --accent-hover: #084f78;
-  --grad: linear-gradient(120deg, var(--accent) 0%, var(--accent-2) 100%);
-  --ok: #1a7a3a;
-  --ok-soft: #dcf5e3;
+  --accent-soft: #e1e9fb;
+  --accent-hover: #1445b5;
+  --grad: linear-gradient(120deg, var(--accent-2) 0%, var(--accent) 100%);
+  --ok: #17713a;
+  --ok-soft: #dff3e4;
   --warn: #8a5300;
-  --warn-soft: #fbf1de;
-  --bad: #b8360f;
-  --bad-soft: #fde9e2;
-  --shadow: 0 1px 2px rgb(6 24 52 / 0.06), 0 4px 14px rgb(6 24 52 / 0.06);
-  --shadow-lg: 0 2px 6px rgb(6 24 52 / 0.08), 0 20px 50px rgb(6 24 52 / 0.16);
-  --glow: 0 6px 22px rgb(10 103 156 / 0.32);
-  --hero-glow: rgb(10 103 156 / 0.16);
-  --hero-glow-2: rgb(26 95 196 / 0.12);
-  --grid: rgb(10 103 156 / 0.10);
-  --f-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --f-display: "Saira", var(--f-ui);
+  --warn-soft: #fbefd8;
+  --bad: #b42318;
+  --bad-soft: #fde8e4;
+  --shadow: 0 1px 2px rgb(40 30 10 / 0.04), 0 6px 20px rgb(40 30 10 / 0.05);
+  --shadow-lg: 0 2px 8px rgb(40 30 10 / 0.06), 0 24px 60px rgb(40 30 10 / 0.14);
+  --glow: 0 8px 24px rgb(26 86 219 / 0.28);
+  --hero-glow: rgb(36 103 240 / 0.14);
+  --hero-glow-2: rgb(26 86 219 / 0.10);
+  --grid: rgb(26 86 219 / 0.10);
+  --f-ui: "Onest", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --f-display: var(--f-ui);
+  --f-brand: "Saira", var(--f-ui);
   --f-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
-  --r: 8px;
-  --r-sm: 6px;
-  --r-tag: 4px;
+  --r: 20px;
+  --r-sm: 12px;
+  --r-tag: 8px;
+  --r-pill: 999px;
   color-scheme: light;
 }
-/* one variable file: weight 300–700, width 100–125% (the wordmark is set at 125%) */
+/* Onest: one variable file, weight 100–900, Latin */
+@font-face {
+  font-family: "Onest"; src: url("./lib/fonts/onest.woff2") format("woff2");
+  font-weight: 100 900; font-style: normal; font-display: swap;
+}
+/* Saira: weight 300–700, width 100–125% (the wordmark is set at 125%) */
 @font-face {
   font-family: "Saira"; src: url("./lib/fonts/saira.woff2") format("woff2");
   font-weight: 300 700; font-stretch: 100% 125%; font-style: normal; font-display: swap;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    /* the goggles' own palette (device/lib/ui/draw.c): the logo's navy, sky-blue accent */
-    --bg: #0c1016;
-    --surface: #131921;
-    --surface-2: #1a222d;
-    --ink: #e2e6ec;
-    --muted: #919aa8;
-    --line: #222b39;
-    --line-strong: #353f4d;
-    --accent: #3ab6ff;
+    /* the logo's night blue, its lenses' light as the accent */
+    --bg: #0a0d12;
+    --surface: #12161d;
+    --surface-2: #1b212b;
+    --ink: #eef1f5;
+    --muted: #99a3b2;
+    --line: #242b36;
+    --line-strong: #3a4454;
+    --accent: #4cb8ff;
     --accent-2: #3a8eff;
-    --accent-ink: #061523;
-    --accent-soft: #172b3a;
-    --accent-hover: #8fc6e6;
-    --grad: linear-gradient(120deg, var(--accent) 0%, var(--accent-2) 100%);
-    --ok: #86e08f;
-    --ok-soft: #14301f;
+    --accent-ink: #04121f;
+    --accent-soft: #13283b;
+    --accent-hover: #8dd2ff;
+    --grad: linear-gradient(120deg, #4ccbff 0%, var(--accent-2) 100%);
+    --ok: #7ee08a;
+    --ok-soft: #12301c;
     --warn: #f2b74f;
     --warn-soft: #33270f;
-    --bad: #ff9470;
-    --bad-soft: #3a1f1c;
-    --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 4px 14px rgb(0 0 0 / 0.3);
-    --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.5), 0 20px 50px rgb(0 0 0 / 0.55);
-    --glow: 0 6px 24px rgb(58 182 255 / 0.30);
-    --hero-glow: rgb(58 182 255 / 0.20);
+    --bad: #ff8f7a;
+    --bad-soft: #3b1c19;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 20px rgb(0 0 0 / 0.3);
+    --shadow-lg: 0 2px 8px rgb(0 0 0 / 0.5), 0 24px 60px rgb(0 0 0 / 0.55);
+    --glow: 0 8px 26px rgb(76 184 255 / 0.30);
+    --hero-glow: rgb(76 184 255 / 0.20);
     --hero-glow-2: rgb(58 142 255 / 0.14);
-    --grid: rgb(58 182 255 / 0.09);
+    --grid: rgb(76 184 255 / 0.09);
     color-scheme: dark;
   }
+}
+/* the dark scheme as a panel, in either scheme: everything inside reads the tokens as usual */
+.night {
+  --bg: #0a0d12;
+  --surface: #151b25;
+  --surface-2: #1e2633;
+  --ink: #eef1f5;
+  --muted: #a3adbb;
+  --line: #2a3340;
+  --line-strong: #414c5e;
+  --accent: #4cb8ff;
+  --accent-2: #3a8eff;
+  --accent-ink: #04121f;
+  --accent-soft: #16304a;
+  --accent-hover: #8dd2ff;
+  --grad: linear-gradient(120deg, #4ccbff 0%, var(--accent-2) 100%);
+  --ok: #7ee08a;
+  --ok-soft: #12301c;
+  --warn: #f2b74f;
+  --warn-soft: #33270f;
+  --bad: #ff8f7a;
+  --bad-soft: #3b1c19;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 20px rgb(0 0 0 / 0.3);
+  --shadow-lg: 0 2px 8px rgb(0 0 0 / 0.5), 0 24px 60px rgb(0 0 0 / 0.55);
+  --glow: 0 8px 26px rgb(76 184 255 / 0.30);
+  --hero-glow: rgb(76 184 255 / 0.20);
+  --hero-glow-2: rgb(58 142 255 / 0.14);
+  --grid: rgb(76 184 255 / 0.09);
+  color-scheme: dark; color: var(--ink);
+  background: radial-gradient(120% 140% at 100% 0%, #16202f 0%, #0d1118 55%, #0a0d12 100%);
+  border: 1px solid rgb(255 255 255 / 0.07);
 }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; }
 /* the scrollbar's width is always reserved: pages of different height must not shift the header */
 html { scrollbar-gutter: stable; }
-body { background: var(--bg); color: var(--ink); font: 15px/1.6 var(--f-ui); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+body { background: var(--bg); color: var(--ink); font: 400 15.5px/1.6 var(--f-ui); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 a { color: var(--accent); text-underline-offset: 3px; text-decoration-thickness: 1px; }
-h1, h2, h3 { line-height: 1.15; margin: 0; text-wrap: balance; }
-h1, h2 { font-family: var(--f-display); font-stretch: 112%; letter-spacing: 0; }
-h1 { font-size: clamp(30px, 4.6vw, 50px); font-weight: 500; line-height: 1.08; }
-h2 { font-size: clamp(20px, 2.3vw, 25px); font-weight: 560; }
-h3 { font-size: 16px; font-weight: 650; letter-spacing: -0.005em; }
+h1, h2, h3 { line-height: 1.12; margin: 0; text-wrap: balance; }
+h1, h2 { font-family: var(--f-display); }
+h1 { font-size: clamp(34px, 5vw, 56px); font-weight: 800; line-height: 1.02; letter-spacing: -0.035em; }
+h2 { font-size: clamp(22px, 2.6vw, 30px); font-weight: 750; letter-spacing: -0.025em; }
+h3 { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
 p { margin: 0; }
 code, kbd, pre, .mono { font-family: var(--f-mono); font-size: 0.9em; }
 code { overflow-wrap: anywhere; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 ::selection { background: var(--accent-soft); color: var(--ink); }
 
 .wrap {
-  max-width: 1120px; margin: 0 auto;
+  max-width: 1160px; margin: 0 auto;
   padding-left: max(20px, env(safe-area-inset-left, 0px));
   padding-right: max(20px, env(safe-area-inset-right, 0px));
 }
@@ -105,134 +145,127 @@ code { overflow-wrap: anywhere; }
 .between { justify-content: space-between; }
 .muted { color: var(--muted); }
 .small { font-size: 13.5px; }
-/* a label in small capitals, as on an instrument: a square marker, then the words */
-.eyebrow { font: 600 12px/1.2 var(--f-display); font-stretch: 118%; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent);
-  display: inline-flex; align-items: center; gap: 10px; }
-.eyebrow::before { content: ""; width: 7px; height: 7px; background: currentColor; flex: none; }
-/* large headline words in the accent gradient (3:1 is enough for text this size; both ends pass 4.5:1 anyway) */
+/* a section's label: the words after a short lead that ends in a plug */
+.eyebrow { font: 650 13.5px/1.2 var(--f-ui); color: var(--accent); display: inline-flex; align-items: center; gap: 9px; }
+.eyebrow::before { content: ""; width: 22px; height: 8px; flex: none;
+  background: radial-gradient(circle at calc(100% - 4px) 50%, currentColor 3.4px, transparent 4px),
+    linear-gradient(currentColor 0 0) 0 50% / calc(100% - 6px) 2px no-repeat; }
+/* headline words in the lenses' gradient (3:1 is enough for text this size; both ends pass 4.5:1 anyway) */
 .grad-text { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 @supports not (background-clip: text) { .grad-text { color: var(--accent); } }
 
-/* a page's title band (About, Mods, the app): eyebrow, title, one line */
-.page-head { border-bottom: 1px solid var(--line); background:
-  linear-gradient(90deg, var(--hero-glow), transparent 55%), var(--bg); }
-.page-head > .wrap { padding-block: 36px 30px; display: grid; gap: 10px; }
-.page-head p { color: var(--muted); max-width: 64ch; font-size: 16px; }
+/* a page's title (About, Mods): label, title, one line */
+.page-head > .wrap { padding-block: 44px 4px; display: grid; gap: 14px; justify-items: start; }
+.page-head p { color: var(--muted); max-width: 62ch; font-size: 17px; }
 
 .card {
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 22px;
-  display: grid; gap: 14px; align-content: start; min-width: 0;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 24px;
+  display: grid; gap: 14px; align-content: start; min-width: 0; box-shadow: var(--shadow);
 }
 .card.flat { box-shadow: none; }
 
 button, .btn {
-  font: 600 14.5px/1 var(--f-ui); border-radius: var(--r-sm); padding: 12px 18px; cursor: pointer;
+  font: 650 14.5px/1 var(--f-ui); border-radius: var(--r-pill); padding: 11px 18px; cursor: pointer;
   border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); text-decoration: none;
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px;
-  transition: background-color 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s, transform 0.1s;
 }
-button:hover:not(:disabled), .btn:hover { border-color: var(--accent); color: var(--accent); }
-button:active:not(:disabled), .btn:active { box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.12); }
+button:hover:not(:disabled), .btn:hover { border-color: var(--ink); }
+button:active:not(:disabled), .btn:active { transform: scale(0.98); }
 button:disabled { opacity: 0.5; cursor: default; }
 button svg, .btn svg { flex: none; }
-.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); box-shadow: inset 0 -3px rgb(0 0 0 / 0.2); }
-.primary:hover:not(:disabled), .btn.primary:hover { color: var(--accent-ink); background: var(--accent-hover); border-color: var(--accent-hover); }
-.big { font-size: 16px; padding: 15px 24px; min-height: 52px; }
+.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.primary:hover:not(:disabled), .btn.primary:hover { color: var(--accent-ink); background: var(--accent-hover); border-color: transparent; box-shadow: var(--glow); }
+.big { font-size: 16px; padding: 15px 26px; min-height: 54px; }
 .danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
 .danger:hover:not(:disabled) { background: var(--bad-soft); color: var(--bad); border-color: var(--bad); }
 .ghost { background: none; border-color: transparent; color: var(--muted); }
-.ghost:hover:not(:disabled) { background: var(--accent-soft); border-color: transparent; color: var(--ink); }
-.link { background: none; border: none; padding: 0; min-height: 0; color: var(--accent); font-weight: 560; }
+.ghost:hover:not(:disabled) { background: var(--surface-2); border-color: transparent; color: var(--ink); }
+.link { background: none; border: none; border-radius: 4px; padding: 0; min-height: 0; color: var(--accent); font-weight: 600; }
 .link:hover:not(:disabled) { color: var(--accent-hover); text-decoration: underline; }
+.link:active:not(:disabled) { transform: none; }
 
-/* a status tag: small capitals in a square-cornered chip */
-.pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: var(--r-tag); font-size: 11.5px; font-weight: 700;
-  letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.4; white-space: nowrap; }
+/* a status tag */
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: var(--r-pill); font-size: 12px; font-weight: 650;
+  line-height: 1.5; white-space: nowrap; }
 .pill.ok { background: var(--ok-soft); color: var(--ok); }
 .pill.warn { background: var(--warn-soft); color: var(--warn); }
 .pill.bad { background: var(--bad-soft); color: var(--bad); }
 .pill.idle { background: var(--surface-2); color: var(--muted); }
 .pill.accent { background: var(--accent-soft); color: var(--accent); }
 
-/* a status dot, square like the goggles' LEDs; .live pulses (running) */
-.dot { width: 9px; height: 9px; border-radius: 2px; background: currentColor; flex: none; }
+/* a status light; .live pulses (running) */
+.dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; flex: none; }
 .dot.live { animation: live 2s ease-out infinite; }
 @keyframes live { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 7px transparent; } }
 
-/* a note: a tinted panel with a bar in its colour on the left */
-.note { border-radius: var(--r-sm); padding: 14px 16px; font-size: 14.5px; display: grid; gap: 4px 12px; align-items: start; border: 1px solid transparent;
-  border-left-width: 3px; }
+/* what waits spins as a rotor: two blades and a hub, in the text's colour */
+.rotor { position: relative; display: inline-block; width: 16px; height: 16px; flex: none; animation: rotor 0.75s linear infinite; }
+.rotor::before { content: ""; position: absolute; inset: 38% 0; border-radius: 50%; background: currentColor; }
+.rotor::after { content: ""; position: absolute; inset: 31%; border-radius: 50%; background: currentColor; }
+@keyframes rotor { to { transform: rotate(360deg); } }
+
+/* what connects runs along a cable: a rounded line; .run sends light down it */
+.cable { display: block; height: 6px; border-radius: var(--r-pill); background: var(--line-strong); position: relative; overflow: hidden; }
+.cable.run { background: color-mix(in srgb, var(--accent) 30%, var(--line)); }
+.cable.run::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 34%; border-radius: inherit; background: var(--grad); animation: cable 1.1s ease-in-out infinite; }
+@keyframes cable { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+
+/* a note: a tinted panel, its icon in the tone's colour */
+.note { border-radius: 16px; padding: 14px 18px; font-size: 14.5px; display: grid; gap: 4px 12px; align-items: start; border: 1px solid transparent; }
 /* with a leading icon: the icon in its own column */
 .note:has(> svg:first-child) { grid-template-columns: auto 1fr; }
 .note > svg:first-child { grid-row: span 4; margin-top: 2px; }
 .note:has(> svg:first-child) > :not(svg) { grid-column: 2; }
-.note.warn { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 25%, transparent); border-left-color: var(--warn); }
+.note.warn { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 22%, transparent); }
 .note.warn > svg { color: var(--warn); }
-.note.bad { background: var(--bad-soft); border-color: color-mix(in srgb, var(--bad) 25%, transparent); border-left-color: var(--bad); }
+.note.bad { background: var(--bad-soft); border-color: color-mix(in srgb, var(--bad) 22%, transparent); }
 .note.bad > svg { color: var(--bad); }
-.note.info { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 22%, transparent); border-left-color: var(--accent); }
+.note.info { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 20%, transparent); }
 .note.info > svg { color: var(--accent); }
-.note.plain { background: var(--surface-2); border-left-color: var(--line-strong); }
+.note.plain { background: var(--surface-2); }
 .note.plain > svg { color: var(--muted); }
-
-/* HUD corner marks, as the goggles' console draws them: <div class="card hud">, coloured by --hud-c */
-.hud { position: relative; }
-.hud::after { content: ""; position: absolute; inset: 5px; pointer-events: none; --c: var(--hud-c, var(--accent)); --l: 16px; --t: 2px;
-  background:
-    linear-gradient(var(--c) 0 0) 0 0 / var(--l) var(--t) no-repeat, linear-gradient(var(--c) 0 0) 0 0 / var(--t) var(--l) no-repeat,
-    linear-gradient(var(--c) 0 0) 100% 0 / var(--l) var(--t) no-repeat, linear-gradient(var(--c) 0 0) 100% 0 / var(--t) var(--l) no-repeat,
-    linear-gradient(var(--c) 0 0) 0 100% / var(--l) var(--t) no-repeat, linear-gradient(var(--c) 0 0) 0 100% / var(--t) var(--l) no-repeat,
-    linear-gradient(var(--c) 0 0) 100% 100% / var(--l) var(--t) no-repeat, linear-gradient(var(--c) 0 0) 100% 100% / var(--t) var(--l) no-repeat; }
-
-/* the goggles console's card: the top-left and bottom-right corners cut at 45 degrees, the cuts
-   lit (--lit). Backgrounds only, no pseudo-elements: they stay put in a scrolling panel and leave
-   ::before and ::after to the page. */
-.plate { --cut: 18px; --edge: var(--line); --fill: var(--surface); --lit: var(--accent);
-  border: 1px solid var(--edge); padding: 24px; min-width: 0; display: grid; gap: 14px; align-content: start;
-  background:
-    linear-gradient(135deg, var(--lit) 50%, transparent 0) 0 0 / calc(var(--cut) + 3px) calc(var(--cut) + 3px) no-repeat border-box,
-    linear-gradient(315deg, var(--lit) 50%, transparent 0) 100% 100% / calc(var(--cut) + 3px) calc(var(--cut) + 3px) no-repeat border-box,
-    var(--fill);
-  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut)); }
 
 label.check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
 input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); margin-top: 2px; flex: none; }
-select, input[type="text"], input[type="password"], input[type="number"] {
-  font: inherit; padding: 9px 11px; border-radius: var(--r-sm); border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink);
+select, input[type="text"], input[type="password"], input[type="number"], input[type="search"] {
+  font: inherit; padding: 10px 13px; border-radius: var(--r-sm); border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink);
 }
-select:focus-visible, input[type="text"]:focus-visible, input[type="password"]:focus-visible, input[type="number"]:focus-visible { border-color: var(--accent); }
-pre.log { background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 12px 14px; overflow: auto; max-height: 420px; margin: 0; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+select:focus-visible, input[type="text"]:focus-visible, input[type="password"]:focus-visible, input[type="number"]:focus-visible,
+input[type="search"]:focus-visible { border-color: var(--accent); border-radius: var(--r-sm); }
+pre.log { background: var(--surface-2); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; overflow: auto; max-height: 420px; margin: 0; font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
 details > summary { cursor: pointer; font-weight: 620; }
 input[type="range"] { accent-color: var(--accent); }
 input[type="file"] { font: inherit; font-size: 14px; color: var(--muted); max-width: 100%; }
-input[type="file"]::file-selector-button { font: 600 14px/1 var(--f-ui); padding: 10px 14px; margin-right: 10px; border-radius: var(--r-sm);
+input[type="file"]::file-selector-button { font: 650 14px/1 var(--f-ui); padding: 10px 16px; margin-right: 10px; border-radius: var(--r-pill);
   border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); cursor: pointer; }
-input[type="file"]::file-selector-button:hover { border-color: var(--accent); color: var(--accent); }
+input[type="file"]::file-selector-button:hover { border-color: var(--ink); }
 
-/* a toggle switch: <label class="switch"><input type="checkbox" role="switch">…</label>; square, like a panel switch */
+/* a toggle switch: <label class="switch"><input type="checkbox" role="switch">…</label> */
 .switch { display: inline-flex; align-items: center; gap: 12px; cursor: pointer; }
-.switch input { appearance: none; -webkit-appearance: none; width: 46px; height: 26px; border-radius: var(--r-sm); margin: 0; flex: none;
+.switch input { appearance: none; -webkit-appearance: none; width: 48px; height: 28px; border-radius: var(--r-pill); margin: 0; flex: none;
   background: var(--line-strong); position: relative; cursor: pointer; transition: background-color 0.2s; }
-.switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: var(--r-tag);
+.switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%;
   background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 0.3); transition: transform 0.2s; }
 .switch input:checked { background: var(--accent); }
 .switch input:checked::after { transform: translateX(20px); }
+.switch input:focus-visible { border-radius: var(--r-pill); }
 .switch input:disabled { opacity: 0.5; cursor: default; }
 
 /* phones and touch screens: every control is at least 44 px tall (the size of a fingertip),
    inputs use 16 px text (smaller makes mobile browsers zoom in on focus) */
 @media (pointer: coarse), (max-width: 600px) {
-  button, .btn, select, input[type="text"], input[type="password"], input[type="number"] { min-height: 44px; }
-  select, input[type="text"], input[type="password"], input[type="number"] { font-size: 16px; }
+  button, .btn, select, input[type="text"], input[type="password"], input[type="number"], input[type="search"] { min-height: 44px; }
+  select, input[type="text"], input[type="password"], input[type="number"], input[type="search"] { font-size: 16px; }
   .link { padding-block: 4px; min-width: 44px; min-height: 44px; }
   details > summary { min-height: 44px; padding-block: 10px; }
   label.check { min-height: 44px; padding-block: 10px; }
   .switch { min-height: 44px; }
   label:has(> input[type="radio"]) { min-height: 44px; display: inline-flex; align-items: center; gap: 6px; padding-inline-end: 8px; }
   input[type="range"] { height: 44px; }
-  input[type="file"]::file-selector-button { min-height: 44px; padding-inline: 14px; }
+  input[type="file"]::file-selector-button { min-height: 44px; padding-inline: 16px; }
   .card { padding: 18px; }
-  .page-head > .wrap { padding-block: 26px 22px; }
+  .page-head > .wrap { padding-block: 28px 0; }
 }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

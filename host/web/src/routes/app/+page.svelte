@@ -95,11 +95,13 @@ pnpm install
 
 <style>
   .page { padding-block: 28px 40px; }
-  .unsupported { max-width: 680px; gap: 14px; }
+  .unsupported { max-width: 720px; width: 100%; margin-inline: auto; gap: 14px; padding: 36px; border-radius: 28px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); }
+  .unsupported h1 { font-size: clamp(26px, 3.4vw, 34px); }
   .lead { font-size: 1.05rem; margin: 0; }
   .unsupported h2 { margin: 14px 0 0; font-size: 1.1rem; }
   .unsupported p { margin: 0; }
-  .cmd { margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); overflow-x: auto; font-size: 0.9rem; line-height: 1.6; }
-  .ico { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: var(--r-sm); }
+  .cmd { margin: 0; padding: 16px 18px; border: 0; border-radius: 16px; background: var(--surface-2); overflow-x: auto; font-size: 0.9rem; line-height: 1.6; }
+  .ico { display: inline-grid; place-items: center; width: 60px; height: 60px; border-radius: 50%; }
   .ico.bad { background: var(--bad-soft); color: var(--bad); }
+  @media (max-width: 600px) { .unsupported { padding: 24px 20px; border-radius: var(--r); } }
 </style>

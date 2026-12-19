@@ -720,8 +720,8 @@
   .tool,
   .chip {
     min-height: 34px;
-    padding: 6px 12px;
-    border-radius: var(--r-sm);
+    padding: 6px 14px;
+    border-radius: var(--r-pill);
     font: 620 13px/1 var(--f-ui);
     gap: 6px;
   }

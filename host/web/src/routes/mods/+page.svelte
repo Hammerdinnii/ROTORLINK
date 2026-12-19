@@ -60,10 +60,10 @@
     <ModCatalog {locals} browseAllWhenDisconnected />
   {:else}
     {#if !app.bundle && !localError}<p class="muted">Reading the mods…</p>{/if}
-    <!-- a spec sheet: one row per mod, its name and version at the left, what it does beside -->
+    <!-- a card per mod: its mark, name and version, then what it does -->
     <ul class="bundled">
       {#each bundled as m (m.id)}
-        <li class="spec">
+        <li class="mod">
           <div class="id">
             <span class="tile"><Icon name={modIcon(m.id)} size={26} /></span>
             <div class="head">
@@ -86,50 +86,51 @@
 
 <style>
   .page {
-    padding-block: 28px 40px;
+    padding-block: 32px 40px;
   }
   .bundled {
     list-style: none;
     margin: 0;
     padding: 0;
-    display: grid;
-    gap: 12px;
+    columns: 2;
+    column-gap: 16px;
   }
-  .spec {
+  .mod {
     display: grid;
-    grid-template-columns: 290px minmax(0, 1fr);
-    gap: 14px 28px;
-    padding: 22px 24px;
+    gap: 18px;
+    align-content: start;
+    break-inside: avoid;
+    margin-bottom: 16px;
+    padding: 26px;
     background: var(--surface);
     border: 1px solid var(--line);
-    border-radius: var(--r);
-    box-shadow: inset 3px 0 var(--accent);
+    border-radius: 24px;
+    box-shadow: var(--shadow);
   }
   .id {
     display: flex;
-    gap: 14px;
-    align-items: flex-start;
+    gap: 16px;
+    align-items: center;
     min-width: 0;
   }
-  /* the cut-corner tile of the console's icons */
   .tile {
     display: inline-grid;
     place-items: center;
-    width: 52px;
-    height: 52px;
+    width: 56px;
+    height: 56px;
     flex: none;
+    border-radius: 50%;
     color: var(--accent);
     background: var(--accent-soft);
-    clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% calc(100% - 10px), calc(100% - 10px) 100%, 10px 100%, 0 calc(100% - 10px), 0 10px);
   }
   .head {
     display: grid;
-    gap: 8px;
+    gap: 6px;
     min-width: 0;
   }
   .head h2 {
-    font-size: 21px;
-    line-height: 1.2;
+    font-size: 22px;
+    line-height: 1.15;
   }
   .tags {
     display: flex;
@@ -144,10 +145,12 @@
   .lead {
     font-weight: 600;
   }
-  @media (max-width: 760px) {
-    .spec {
-      grid-template-columns: 1fr;
-      padding: 18px;
+  @media (max-width: 860px) {
+    .bundled {
+      columns: 1;
+    }
+    .mod {
+      padding: 20px;
     }
   }
 </style>

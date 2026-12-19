@@ -69,15 +69,15 @@
     <ExperimentalWarning />
   {/if}
 
-  <!-- the loadout: the mods as rows, and beside them (a bar at the foot on narrow screens) what
-       the install takes, with the actions -->
+  <!-- the mods as cards to tick, and under them, kept at the foot of the screen while the cards
+       scroll, what the install takes, with the actions -->
   <div class="loadout">
-    <div class="card main hud">
+    <div class="main">
       <div class="stack tight">
         <span class="eyebrow">{reinstall ? "Your mods" : "Ready to install"}</span>
         <h2>{reinstall ? "Choose your mods" : "Install ROTORLINK"} <span class="ver">{app.bundle?.meta.version ?? ""}</span></h2>
       </div>
-      <p class="muted">
+      <p class="muted intro">
         {#if preview}
           {IS_DEV ? "This development build may be unstable." : "This is a preview of unreviewed code."} "Try" runs it until the goggles restart; nothing stays on them.
         {:else if reinstall}
@@ -96,7 +96,6 @@
           <li>
             <label class="mod" class:on>
               <input type="checkbox" checked={on} disabled={!!needed} onchange={(e) => toggle(x.id, e.currentTarget.checked)} />
-              <span class="tick" aria-hidden="true"><Icon name="check" size={16} /></span>
               <span class="mico"><Icon name={icon(x)} size={22} /></span>
               <span class="body">
                 <span class="name"><strong>{x.name}</strong>
@@ -110,6 +109,7 @@
                   <span class="small warn">Tested on firmware {x.firmware.join(", ")} only.</span>
                 {/if}
               </span>
+              <span class="tick" aria-hidden="true"><Icon name="check" size={16} /></span>
             </label>
           </li>
         {/each}
@@ -123,12 +123,14 @@
       {/if}
     </div>
 
-    <aside class="card summary" aria-label="Install">
-      <span class="eyebrow">Loadout</span>
-      <div class="count"><strong>{selected}</strong><span class="muted">mod{selected === 1 ? "" : "s"}</span></div>
-      {#if picked.length}
-        <ul class="picked">{#each picked as m (m.manifest.id)}<li><Icon name={icon(m.manifest)} size={15} /> {m.manifest.name}</li>{/each}</ul>
-      {/if}
+    <aside class="summary" aria-label="Install">
+      <div class="take">
+        <span class="eyebrow">Loadout</span>
+        <div class="count"><strong>{selected}</strong><span class="muted">mod{selected === 1 ? "" : "s"}</span></div>
+        {#if picked.length}
+          <ul class="picked">{#each picked as m (m.manifest.id)}<li><Icon name={icon(m.manifest)} size={15} /> {m.manifest.name}</li>{/each}</ul>
+        {/if}
+      </div>
       <!-- natartos running: nothing can be installed until the goggles restart (see the note above) -->
       {#if !app.legacy?.running}
       <div class="actions">
@@ -151,58 +153,55 @@
 {/if}
 
 <style>
-  .loadout { display: grid; gap: 20px; align-items: start; }
-  @media (min-width: 980px) {
-    .loadout { grid-template-columns: minmax(0, 1fr) 300px; }
-    .summary { position: sticky; top: 16px; }
-  }
-  .main { padding: 26px; gap: 18px; }
-  .tight { gap: 4px; }
-  .ver { color: var(--muted); font-weight: 500; font-size: 0.7em; }
-  /* one row per mod, split by hairlines: the tick first, as on a checklist */
-  .mods { list-style: none; margin: 0; padding: 0; display: grid; border-top: 1px solid var(--line); }
-  .mods li { border-bottom: 1px solid var(--line); }
-  .mod { display: flex; gap: 14px; align-items: flex-start; padding: 14px 12px; cursor: pointer; min-height: 44px; position: relative;
-    transition: background-color 0.15s; }
-  .mod:hover { background: color-mix(in srgb, var(--surface-2) 70%, transparent); }
-  .mod.on { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); box-shadow: inset 3px 0 var(--accent); }
+  .loadout { display: grid; gap: 20px; }
+  .main { display: grid; gap: 14px; min-width: 0; padding-top: 8px; }
+  .tight { gap: 8px; justify-items: start; }
+  .ver { color: var(--muted); font-weight: 500; font-size: 0.62em; letter-spacing: 0; white-space: nowrap; }
+  .intro { max-width: 78ch; }
+  /* a card per mod, two abreast: lit when ticked, its tick on a disc at the right */
+  .mods { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .mod { display: flex; gap: 14px; align-items: flex-start; height: 100%; padding: 18px; cursor: pointer; position: relative; border-radius: var(--r);
+    background: var(--surface); border: 1px solid var(--line); box-shadow: inset 0 0 0 1px transparent;
+    transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s; }
+  .mod:hover { border-color: var(--line-strong); }
+  .mod.on { background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface)); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
   .mod input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-  .mod:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .mico { display: inline-grid; place-items: center; width: 40px; height: 40px; color: var(--muted); flex: none; background: var(--surface-2);
-    clip-path: polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% calc(100% - 8px), calc(100% - 8px) 100%, 8px 100%, 0 calc(100% - 8px), 0 8px); }
-  .on .mico { background: var(--accent-soft); color: var(--accent); }
-  .body { display: grid; gap: 3px; flex: 1; min-width: 0; }
-  .name { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .tick { width: 24px; height: 24px; margin-top: 8px; border-radius: var(--r-tag); border: 1.5px solid var(--line-strong); display: inline-grid; place-items: center; flex: none; color: transparent; }
+  .mod:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .mod:has(input:disabled) { cursor: default; }
+  .mico { display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--muted); flex: none; background: var(--surface-2); }
+  .on .mico { background: var(--surface); color: var(--accent); }
+  .body { display: grid; gap: 4px; flex: 1; min-width: 0; padding-top: 1px; }
+  .name { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 16px; }
+  .tick { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--line-strong); display: inline-grid; place-items: center; flex: none; color: transparent;
+    transition: background-color 0.15s, border-color 0.15s; }
   .on .tick { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
   .warn { color: var(--warn); }
-  /* the loadout's summary: the count large, the chosen mods, the actions stacked */
-  .summary { padding: 22px; gap: 14px; box-shadow: var(--shadow-lg); }
-  .count { display: flex; align-items: baseline; gap: 8px; }
-  .count strong { font: 600 44px/1 var(--f-display); font-stretch: 112%; color: var(--accent); }
-  .picked { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
-  .picked li { display: flex; gap: 8px; align-items: center; }
-  .picked :global(svg) { color: var(--accent); flex: none; }
-  .actions { display: grid; gap: 8px; }
-  .actions button { width: 100%; }
-  .summary > p { margin: 0; }
-  @media (max-width: 979px) {
-    /* a bar at the foot of the screen while the list scrolls: the count and the actions */
-    .summary { position: sticky; bottom: 0; z-index: 2; padding: 14px 18px max(14px, env(safe-area-inset-bottom, 0px));
-      background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(6px); }
-    .picked, .summary > .eyebrow { display: none; }
-    .count strong { font-size: 30px; }
-  }
-  @media (min-width: 600px) and (max-width: 979px) {
-    .summary { grid-template-columns: auto 1fr; align-items: center; column-gap: 20px; }
-    .actions { grid-auto-flow: column; grid-auto-columns: 1fr; }
-    .summary > p { grid-column: 1 / -1; }
+  /* the loadout's bar: the count and the chosen mods at the left, the actions at the right */
+  .summary { position: sticky; bottom: max(14px, env(safe-area-inset-bottom, 0px)); z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px 24px;
+    padding: 16px 16px 14px 26px; border-radius: 28px; border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: var(--shadow-lg); }
+  .take { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; min-width: 0; }
+  .take .eyebrow { display: none; }
+  .count { display: flex; align-items: baseline; gap: 7px; }
+  .count strong { font: 800 38px/1 var(--f-display); letter-spacing: -0.04em; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .picked { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; font-size: 13.5px; font-weight: 600; }
+  .picked li { display: flex; gap: 6px; align-items: center; padding: 4px 11px 4px 9px; border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent); }
+  .picked :global(svg) { flex: none; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+  .summary > p { margin: 0; grid-column: 1 / -1; }
+  @media (max-width: 860px) {
+    .mods { grid-template-columns: 1fr; }
+    .summary { grid-template-columns: auto minmax(0, 1fr); padding: 14px 14px 12px 20px; border-radius: 24px; gap: 8px 16px; }
+    .picked { display: none; }
+    .actions { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 6px; }
+    .actions .big { min-height: 44px; padding-block: 8px; font-size: 15px; }
   }
   @media (max-width: 600px) {
-    .main { padding: 18px; }
-    .mod { padding: 12px 8px; gap: 12px; }
-    .mico { width: 34px; height: 34px; }
-    .summary { gap: 10px; }
-    .actions .big { min-height: 48px; }
+    .mod { padding: 14px; gap: 12px; }
+    .mico { width: 38px; height: 38px; }
+    .summary { bottom: max(8px, env(safe-area-inset-bottom, 0px)); }
+    .count { flex-direction: column; gap: 0; align-items: flex-start; }
+    .count strong { font-size: 30px; }
+    .summary > p { font-size: 12px; }
   }
 </style>

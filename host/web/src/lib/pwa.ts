@@ -4,11 +4,11 @@
 
 /** Tokens from app.css (:root, light scheme) and its dark scheme; a test keeps them equal. */
 export const COLORS = {
-  bg: "#eef1f6",
+  bg: "#f3f1ec",
   warn: "#8a5300",
-  warnSoft: "#fbf1de",
+  warnSoft: "#fbefd8",
 } as const;
-export const DARK = { bg: "#0c1016", warnSoft: "#33270f" } as const;
+export const DARK = { bg: "#0a0d12", warnSoft: "#33270f" } as const;
 
 /** What Chrome needs to install (a 192 and a 512 px icon) plus a maskable one for Android's
  *  icon shapes. PNG, not SVG: Android's installed apps (WebAPKs) want bitmaps. */

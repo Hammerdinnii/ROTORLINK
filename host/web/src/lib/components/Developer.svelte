@@ -67,7 +67,7 @@
   import { TRUST_POLICY } from "#core/mod/trust.ts";
 </script>
 
-<div class="plate dev">
+<div class="card dev">
   <div class="row between">
     <h3><Icon name="terminal" size={18} /> Developer</h3>
     <span class="small muted mono">rld {app.status?.rld} · {app.dev?.label}{app.status?.ram ? " · temporary install" : ""}</span>
@@ -163,7 +163,7 @@
 <style>
   .dev h3 { display: inline-flex; gap: 8px; align-items: center; }
   .power .tight { gap: 2px; }
-  .power { display: grid; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .power { display: grid; gap: 10px; padding: 14px 16px; border-radius: 16px; background: var(--surface-2); }
   .term { min-height: 320px; margin-top: 8px; }
   .term:empty { min-height: 0; }
   .root-warn { margin-top: 8px; }
