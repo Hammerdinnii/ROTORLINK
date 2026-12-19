@@ -153,9 +153,10 @@
   /* the page you are on: its name in ink, on a pill */
   nav a[aria-current="page"] { color: var(--ink); background: var(--surface-2); }
   .app { margin-left: auto; position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 10px 24px; min-height: 44px; border-radius: var(--r-pill);
-    font-weight: 650; font-size: 15px; text-decoration: none; background: var(--accent); color: var(--accent-ink);
+    font-weight: 650; font-size: 15px; text-decoration: none; background: var(--ink); color: var(--surface);
     transition: background-color 0.15s, box-shadow 0.15s; }
-  .app:hover { background: var(--accent-hover); box-shadow: var(--glow); }
+  .app :global(svg) { color: var(--accent-soft); }
+  .app:hover { background: color-mix(in srgb, var(--ink) 84%, var(--accent)); }
   /* in the app: a ring in the bar's colour, then the accent */
   .app[aria-current="page"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
   /* running: a bright green light with a rim on the button's corner */

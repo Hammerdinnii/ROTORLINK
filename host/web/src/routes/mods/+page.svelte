@@ -60,7 +60,7 @@
     <ModCatalog {locals} browseAllWhenDisconnected />
   {:else}
     {#if !app.bundle && !localError}<p class="muted">Reading the mods…</p>{/if}
-    <!-- a card per mod: its mark, name and version, then what it does -->
+    <!-- a row per mod: its mark, name and version at the left, what it does beside them -->
     <ul class="bundled">
       {#each bundled as m (m.id)}
         <li class="mod">
@@ -92,16 +92,15 @@
     list-style: none;
     margin: 0;
     padding: 0;
-    columns: 2;
-    column-gap: 16px;
+    display: grid;
+    gap: 12px;
   }
   .mod {
     display: grid;
-    gap: 18px;
-    align-content: start;
-    break-inside: avoid;
-    margin-bottom: 16px;
-    padding: 26px;
+    grid-template-columns: 300px minmax(0, 1fr);
+    gap: 14px 36px;
+    align-items: start;
+    padding: 26px 30px;
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 24px;
@@ -141,15 +140,14 @@
     display: grid;
     gap: 8px;
     align-content: start;
+    max-width: 78ch;
   }
   .lead {
     font-weight: 600;
   }
   @media (max-width: 860px) {
-    .bundled {
-      columns: 1;
-    }
     .mod {
+      grid-template-columns: 1fr;
       padding: 20px;
     }
   }

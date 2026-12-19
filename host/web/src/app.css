@@ -145,14 +145,12 @@ code { overflow-wrap: anywhere; }
 .between { justify-content: space-between; }
 .muted { color: var(--muted); }
 .small { font-size: 13.5px; }
-/* a section's label: the words after a short lead that ends in a plug */
-.eyebrow { font: 650 13.5px/1.2 var(--f-ui); color: var(--accent); display: inline-flex; align-items: center; gap: 9px; }
-.eyebrow::before { content: ""; width: 22px; height: 8px; flex: none;
-  background: radial-gradient(circle at calc(100% - 4px) 50%, currentColor 3.4px, transparent 4px),
-    linear-gradient(currentColor 0 0) 0 50% / calc(100% - 6px) 2px no-repeat; }
-/* headline words in the lenses' gradient (3:1 is enough for text this size; both ends pass 4.5:1 anyway) */
-.grad-text { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
-@supports not (background-clip: text) { .grad-text { color: var(--accent); } }
+/* a section's label: the words after a small propeller (an icon of its own takes its place) */
+.eyebrow { font: 650 13.5px/1.2 var(--f-ui); color: var(--accent); display: inline-flex; align-items: center; gap: 8px; }
+.eyebrow::before { content: ""; width: 20px; height: 20px; flex: none; transform: rotate(-24deg);
+  background: radial-gradient(circle at 50% 50%, currentColor 3.3px, transparent 3.9px),
+    radial-gradient(50% 9.5% at 50% 50%, currentColor 92%, transparent 100%); }
+.eyebrow:has(> svg)::before { display: none; }
 
 /* a page's title (About, Mods): label, title, one line */
 .page-head > .wrap { padding-block: 44px 4px; display: grid; gap: 14px; justify-items: start; }
