@@ -217,6 +217,8 @@ qualifies; `./rl dev test --container` provides an executable tmpfs.
   (Actions → Pages → Run workflow). The repository's Settings → Pages → Source must be "GitHub
   Actions". There is no hosted development or preview site: `./rl web --pr=<n>` serves a pull
   request's CI site locally, from its own origin. CI artifacts are kept 14 days.
+  When the account's Actions storage is full they cannot be saved: the run then passes with a
+  warning, and `--pr` finds nothing to download.
 
 ## The web app offline and as an installed app
 

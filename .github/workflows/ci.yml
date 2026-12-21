@@ -70,17 +70,29 @@ jobs:
         env:
           RL_SITE_TEST: "1"
           RL_SITE_KIND: ${{ github.event_name == 'pull_request' && 'preview' || 'official' }}
-      - uses: actions/upload-artifact@v7
+      # Copies for `rl web --pr=<n>`. A full Actions storage refuses them, which says nothing about the
+      # code: a warning, not a failed check. The steps above fail when either was not built.
+      - name: Save the bundle
+        id: save-bundle
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
         with:
           name: bundle
           path: out/rotorlink-*.zip
           if-no-files-found: error
           retention-days: 14
-      - uses: actions/upload-artifact@v7
+      - name: Save the site
+        id: save-site
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
         with:
           name: site
           path: host/web/build
+          if-no-files-found: error
           retention-days: 14
+      - name: Warn when they could not be saved
+        if: steps.save-bundle.outcome == 'failure' || steps.save-site.outcome == 'failure'
+        run: echo "::warning title=Bundle or site not saved::This run has no download for rl web --pr. The save step above says why, most likely a full Actions storage. The tests and builds passed."
   # the same tests in host/dev/Dockerfile's container, the way Windows and macOS developers run
   # them (./rl dev test): keeps that image and the copy-and-install script working
   container-tests:
