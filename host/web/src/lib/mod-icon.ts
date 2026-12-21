@@ -4,7 +4,7 @@ import type { IconName } from "#web/components/Icon.svelte";
 // puzzle piece.
 const ICONS: Record<string, IconName> = {
   aircraft_list: "filter", analog: "goggles", background: "image", network: "globe", osd_fonts: "file",
-  pcdisplay: "monitor", screencast: "play", sounds: "bolt",
+  pcdisplay: "monitor", screencast: "play", screenrec: "record", sounds: "bolt",
 };
 
 export const modIcon = (id: string): IconName => ICONS[id] ?? "puzzle";

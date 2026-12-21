@@ -1,0 +1,29 @@
+{
+  "schema": 3,
+  "sdk": "^1.0.0",
+  "id": "screenrec",
+  "name": "Screen Recorder",
+  "version": "0.4.0",
+  "summary": "Record what the goggles show, with or without an aircraft.",
+  "description": "A switch on this mod's page in the ROTORLINK console (More → ROTORLINK → Mods → Screen Recorder) records the goggles' screen, whether or not an air unit or analog camera is linked: the menus, the settings, the console, for walkthroughs. The same switch stops it. Recordings are SCREEN_nnnn.MP4 in the ROTORLINK folder of the SD card, without sound; the goggles' Album does not list them.",
+  "authors": [{ "name": "Hammerdinnii", "github": "https://github.com/Hammerdinnii" }],
+  "license": "AGPL-3.0-or-later",
+  "links": { "source": "https://github.com/Hammerdinnii/ROTORLINK/tree/main/mods/screenrec" },
+  "platforms": { "zv902": "1.0.1600" },
+  "default": false,
+  "maturity": "beta",
+  "capabilities": [
+    "subscribes to DJI's liveview media data channel while it records (the H.264 stream the goggles make for the phone app)",
+    "while that stream is silent: reads the display controller's state (/proc/display) and the picture on the panel (/dev/mem), read only, and encodes it itself",
+    "writes MP4 files into the ROTORLINK folder of the SD card; touches none of DJI's recordings"
+  ],
+  "build": {
+    "bins": { "screenrec": { "src": ["screenrec.c", "stream.c", "panel.c", "grab.c", "h264enc.c", "mp4.c"], "use": ["ui"], "libs": ["dl"] } }
+  },
+  "menu": [
+    { "label": "Screen Recorder", "subtitle": "Record what the goggles show, aircraft or not", "page_label": "Record the screen",
+      "run": "screenrec", "args": [], "priority": 100, "kind": "toggle", "state": "screenrec/state" }
+  ],
+  "home": { "glyph": "display", "idle": "Off", "hint": "Mods → Screen Recorder records the screen" },
+  "page": { "status": true, "hint": "Switch it on above; the same switch stops it" }
+}

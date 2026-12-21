@@ -45,6 +45,7 @@ computer and keeps ROTORLINK's PC-side tools.
 | [Aircraft List](mods/aircraft_list) | Hide aircraft you don't fly from the Select Aircraft list. |
 | [Analog FPV](mods/analog) | Analog 5.8 GHz video through the goggles' own radio: no receiver module, no PC *(experimental)*. |
 | [Screen Cast](mods/screencast) | The goggles' live view on a PC, over USB or Wi-Fi *(experimental)*. |
+| [Screen Recorder](mods/screenrec) | Record what the goggles show, menus included, with no aircraft linked: a switch in the ROTORLINK console, an MP4 on the SD card *(experimental)*. |
 | [Network](mods/network) | Wi-Fi hotspot or client for other mods *(experimental)*. |
 | Core ([display](device/core/display), [menu](device/core/menu), [settings](device/core/settings), [hub](device/core/hub), [link](device/core/link)) | Always installed: the *More* menu entry, settings pages, the console, the control link and health monitoring. |
 
