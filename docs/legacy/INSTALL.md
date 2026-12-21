@@ -11,8 +11,9 @@ everything they need (adb, FFmpeg, the USB library); no Python required.
   `ROTORLINK-Setup-windows-x64.exe` (the Windows installer),
   `ROTORLINK-windows-x64.zip` (the same program, portable) and
   `ROTORLINK-macos-arm64.zip` on the GitHub Releases page.
-- **Latest build:** the repository's **Actions** tab → *Build apps* → the newest
-  green run → **Artifacts** (GitHub wraps each download in a zip there).
+- **Latest build:** the repository's **Actions** tab → *Build apps* → **Run workflow**,
+  then that run → **Artifacts** (GitHub wraps each download in a zip there; kept 3 days).
+  Pushes and pull requests only run the tests.
 
 Each build is checked before it is published: the built program runs its
 diagnostics (`doctor`), encodes a test stream with its own FFmpeg, and opens its

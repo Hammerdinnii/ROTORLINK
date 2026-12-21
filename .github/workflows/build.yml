@@ -1,13 +1,15 @@
 # Builds the ROTORLINK Companion as a Windows program and a macOS (Apple Silicon)
 # app, checks each build by running it, and keeps them as downloads.
 #
-#  - every pull request / push that touches companion/: test, build, smoke test,
-#    upload "ROTORLINK-Setup-windows-x64" (the installer), "ROTORLINK-windows-x64"
-#    (the same program as a portable zip) and "ROTORLINK-macos-arm64" (Actions
-#    tab -> run -> Artifacts at the bottom), kept 3 days: about 270 MB a run, and
-#    the account's Actions storage is small (cleanup.yml removes older ones);
-#  - a tag like v0.2.0: the same, then a GitHub Release with all three attached;
-#  - "Run workflow" on the Actions tab: build on demand.
+#  - every pull request / push that touches companion/: the Companion's tests only.
+#    A build saves about 270 MB, and GitHub counts Actions storage by the hour over
+#    the month: building every push used up the account's allowance, and then every
+#    workflow fails at its upload step;
+#  - "Run workflow" on the Actions tab: test, build, smoke test, upload
+#    "ROTORLINK-Setup-windows-x64" (the installer), "ROTORLINK-windows-x64" (the same
+#    program as a portable zip) and "ROTORLINK-macos-arm64" (Actions tab -> run ->
+#    Artifacts at the bottom), kept 3 days (cleanup.yml removes older ones);
+#  - a tag like v0.2.0: the same, then a GitHub Release with all three attached.
 #
 # GitHub cannot build a Mac app on Windows or the other way round, so each is
 # built on its own machine. See companion/packaging/ for the recipe. The web app
@@ -28,7 +30,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  # by event too: a push to main must not cancel a build started by hand there
+  group: build-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -48,8 +51,10 @@ jobs:
       - run: ruff check . ../tools
       - run: python -m pytest -q
 
+  # `build` and `release` need this job, so they are skipped with it
   web:
     name: Web app
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
