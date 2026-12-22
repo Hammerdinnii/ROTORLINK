@@ -72,8 +72,10 @@ A standalone release archive records the SDK it was built with; the reader accep
 loader's rule: the same major as the app's SDK and no newer. A release built with SDK `1.0.0` installs
 from an app with SDK `1.1.0`; one built with `1.2.0` or `2.0.0` does not.
 
-What each SDK and core module version adds, so a mod can require it in `sdk` and `requires`, is in
-[CHANGELOG.md](../CHANGELOG.md).
+There is no list yet of what each SDK and core module version adds. For `sdk` and `requires`, take
+the versions you build and test with: `RL_SDK_VERSION` in
+[`rl_contract.h`](../device/sdk/rl_contract.h), and `version` in each core module's `mod.json`
+([`device/core`](../device/core)).
 
 The build, bundle reader and mods page validate manifests against
 [`mod.schema.json`](../contract/mod.schema.json). The standalone release reader validates

@@ -3,9 +3,10 @@
 > **Hardware status of ROTORLINK 0.5.** This platform is a renamed and modified copy of the
 > upstream project NOTICE names, at its 0.5.0. "Validated on hardware" below records what its
 > authors validated on Goggles 3 firmware `01.00.1600` with their build. ROTORLINK's build has
-> passed the same host tests and NDK build; on goggles it has so far only connected from the web
-> app (the row marked ROTORLINK's build below), so treat every other hardware claim here as
-> upstream's, not ROTORLINK's. Goggles N3 is untested.
+> passed the same host tests and NDK build, and has been installed and run on one pair of
+> Goggles 3 with that firmware. What was seen there is in the rows that name ROTORLINK's build, its
+> owner or a `0.5.0-dev-` version; treat every other hardware claim here as upstream's, not
+> ROTORLINK's. Goggles N3 is untested.
 > ROTORLINK 0.4's own runtime (the Companion's old deploy) is described in
 > [legacy/SAFETY.md](legacy/SAFETY.md).
 
@@ -140,6 +141,7 @@ working there; nothing of ROTORLINK is validated on them and boot start is off.
 | Retaining declared screenshots from local mod ZIPs across installs | host-tested; **not yet validated** on hardware |
 | ADB enable over DUML (`rl adb`) | **validated on hardware** |
 | ADB enable over DUML from the web app on Windows (WebUSB), with ROTORLINK's build | **validated on hardware** (2026-12-17; firmware and browser, Chrome or Edge, not recorded): connected once WinUSB was installed on Interface 4. Before that the goggles still showed up in the browser's list, `claimInterface(4)` never settled, and the 8 s limit in `host/core/src/usb.ts` reported it (the timeout itself host-tested in `host/core/test/usb.test.ts`). macOS, Linux and Android are **not yet validated** with this build |
+| Permanent install and start from the web app, with ROTORLINK's build | **validated on hardware** (2026-12, by the owner, firmware `01.00.1600`, from the goggles' log): five installs of four `0.5.0-dev-` builds over one another, one of them switched the running session to the new version; every start in the log came up healthy; a stop started the stock UI again. Start at power-on was off throughout: it, rollback and uninstall are **not yet validated** with this build |
 | SELinux mode detection and the host's permissive switch (busybox `devmem`) | **validated on hardware** (while enforcing, reading the mode is denied: that denial is what "enforcing" looks like) |
 | `rld boot`'s permissive switch (I8) | **validated on hardware** (a normal boot switches before the modded UI; a charger boot and a BACK-bypassed boot write nothing and stay enforcing); host-tested against a fake `/dev/mem` |
 | RAM install: rld mounts the tmpfs, labels on tmpfs files, empty mount point created once | **validated on hardware** |

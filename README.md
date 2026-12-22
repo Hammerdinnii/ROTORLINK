@@ -22,11 +22,11 @@ puts the goggles back the way they were. The desktop Companion opens the same ap
 computer and keeps ROTORLINK's PC-side tools.
 
 > [!WARNING]
-> **Experimental software, not affiliated with, authorized, or endorsed by DJI.** The platform
-> code ROTORLINK 0.5 builds on was validated on Goggles 3 firmware `01.00.1600` by its upstream
-> authors. ROTORLINK's own build has passed the same host test suite and NDK build, but has
-> **not yet been run on goggles**. Goggles N3 is untested. Use at your own risk; read
-> [docs/safety.md](docs/safety.md) first.
+> **Experimental software, not affiliated with, authorized, or endorsed by DJI.** ROTORLINK has
+> been installed and run on **one pair of Goggles 3**, firmware `01.00.1600`. The ROTORLINK menu
+> and the Screen Recorder work there; most other mods, and starting at power-on, have **no
+> recorded check** with this build. Goggles N3 is untested. Use at your own risk; read
+> [docs/safety.md](docs/safety.md) first: it lists what was and was not tried.
 
 ## What runs on the goggles
 
