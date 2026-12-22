@@ -52,6 +52,8 @@
  *    run/display/overlay.lock. A disabled group in the UI's root, as the status
  *    pills: never focused, takes no keys; gone while the GUI is hidden, the UI is
  *    busy or a popup shows. Only the changed part of a frame is copied and redrawn.
+ *  - The status pills (badge.h) left of DJI's bottom readouts: what the mods declare, and
+ *    the temperature of the goggles' battery (battemp.h) with the battery_temp setting on.
  *  - DJI's double tap (doubletap.h): with the double_tap setting off, a tap
  *    no longer opens Real View; one that closes it still does.
  *
@@ -86,6 +88,7 @@
 #include "tutorial.h"
 #include "bgsupp.h"
 #include "badge.h"
+#include "battemp.h"
 #include "doubletap.h"
 #include "uisound.h"
 
@@ -734,6 +737,8 @@ typedef struct {
 static badge_source g_bsrc[BADGE_SOURCES_MAX];
 static int g_nbsrc;
 static badge_show g_badge_mode;
+static int g_temp_on;                    /* setting battery_temp */
+static battemp g_temp;                   /* worker only */
 /* Ownership passes to the UI until it releases pending; drawn is what actually reached the screen. */
 static badge_state g_badge_drawn;
 static struct { badge_state state; uint32_t px[RL_STATUS_BADGE_W * RL_STATUS_BADGE_H]; } g_badge_job;
@@ -803,7 +808,8 @@ __attribute__((visibility("default"))) void rl_mod_changed(int what) {
     __atomic_store_n(&g_tap_allowed, allowed, __ATOMIC_RELAXED);
     int key = H->cfg_get(NULL, "console_key", value, sizeof value) > 0 && value[0] == '1';
     __atomic_store_n(&g_console_key, key, __ATOMIC_RELAXED);
-    if (!g_nbsrc) return;
+    int temp = H->cfg_get(NULL, "battery_temp", value, sizeof value) > 0 && value[0] == '1';
+    __atomic_store_n(&g_temp_on, temp, __ATOMIC_RELAXED);
     badge_show mode = badge_show_of(H->cfg_get(NULL, "status_icons", value, sizeof value) >= 0 ? value : NULL);
     __atomic_store_n(&g_badge_mode, mode, __ATOMIC_RELAXED);
 }
@@ -816,6 +822,31 @@ static const rl_status *badge_status(badge_source *s) {
 static int badge_blocked(void) {
     return __atomic_load_n(&g_hidden_now, __ATOMIC_RELAXED) || __atomic_load_n(&g_ui_busy, __ATOMIC_RELAXED) ||
            __atomic_load_n(&g_popup_now, __ATOMIC_RELAXED);
+}
+
+/* nothing to show, whatever the mods and the battery say */
+static int badge_off(void) {
+    int mods = g_nbsrc && __atomic_load_n(&g_badge_mode, __ATOMIC_RELAXED) != BADGE_SHOW_OFF;
+    return !mods && !__atomic_load_n(&g_temp_on, __ATOMIC_RELAXED);
+}
+
+/* By the clock, not by samples: after a while hidden the next look is due at once. */
+static void temp_poll(void) {
+    static long long next;
+    static int told, without;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    long long now = ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
+    if (now < next) return;
+    next = now + RL_STATUS_BADGE_TEMP_POLL_MS;
+    battemp_look(&g_temp, RL_PATH_BLACKBOX_LOG);
+    if (told) return;
+    if (g_temp.known) {
+        RL_LOG(H, RL_INFO, "battery temperature: %d C", g_temp.celsius);
+        told = 1;
+    } else if (++without == RL_STATUS_BADGE_TEMP_MISSED) {
+        RL_LOG(H, RL_WARN, "battery temperature: no report in %s", RL_PATH_BLACKBOX_LOG);
+    }
 }
 
 static int badge_copy(void *raw) {
@@ -858,7 +889,7 @@ static void badge_apply(void *arg) {
     const XRect br = { RL_STATUS_BADGE_X, RL_STATUS_BADGE_Y,
                        RL_STATUS_BADGE_X + RL_STATUS_BADGE_W, RL_STATUS_BADGE_Y + RL_STATUS_BADGE_H };
     void *root = __atomic_load_n(&g_root, __ATOMIC_RELAXED);
-    int show = g_badge_job.state.n && !badge_blocked() && __atomic_load_n(&g_badge_mode, __ATOMIC_RELAXED) != BADGE_SHOW_OFF;
+    int show = g_badge_job.state.n && !badge_blocked() && !badge_off();
     if (g_badge_group && (!show || g_badge_parent != root)) {
         E.remove(g_badge_parent, g_badge_group);
         E.invalidate(g_badge_parent, br);
@@ -882,16 +913,21 @@ static void badge_apply(void *arg) {
 }
 
 static void badge_sync(int sample) {
-    if (!g_nbsrc || __atomic_load_n(&g_badge_pending, __ATOMIC_ACQUIRE)) return;
+    if (__atomic_load_n(&g_badge_pending, __ATOMIC_ACQUIRE)) return;
     badge_show mode = __atomic_load_n(&g_badge_mode, __ATOMIC_RELAXED);
-    int hidden = mode == BADGE_SHOW_OFF || badge_blocked();
+    int hidden = badge_off() || badge_blocked();
     if (hidden ? !g_badge_drawn.n : !sample) return;
     badge_state next = {0};
     if (!hidden) {
         if (!__atomic_load_n(&g_root, __ATOMIC_RELAXED)) return;
         badge_state s = {0};
-        for (int i = 0; i < g_nbsrc; i++)
+        for (int i = 0; i < g_nbsrc && mode != BADGE_SHOW_OFF; i++)
             badge_add(&s, g_bsrc[i].decl.glyph, g_bsrc[i].decl.n, badge_status(&g_bsrc[i]), mode);
+        if (__atomic_load_n(&g_temp_on, __ATOMIC_RELAXED)) {
+            temp_poll();
+            if (g_temp.known) badge_add_temp(&s, g_temp.celsius);
+        }
+        badge_fit(&s, RL_STATUS_BADGE_W);
         next = badge_visible(&s, mode, RL_STATUS_BADGE_W, 0);
     }
     if (badge_same(&next, &g_badge_drawn) && (!next.n || g_badge_parent == __atomic_load_n(&g_root, __ATOMIC_RELAXED))) return;

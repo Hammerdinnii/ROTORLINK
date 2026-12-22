@@ -8,7 +8,7 @@ enum rl_ui_icon {
     RL_ICON_NONE, RL_ICON_HOME, RL_ICON_APPS, RL_ICON_SETTINGS, RL_ICON_SYSTEM, RL_ICON_WIFI,
     RL_ICON_CAST, RL_ICON_SIGNAL, RL_ICON_ROUTER, RL_ICON_DEVICES, RL_ICON_LOGS, RL_ICON_FAULT,
     RL_ICON_PERSON, RL_ICON_DISPLAY, RL_ICON_PICTURE, RL_ICON_REBOOT, RL_ICON_DISABLE,
-    RL_ICON_UNINSTALL,
+    RL_ICON_UNINSTALL, RL_ICON_THERMOMETER,
 };
 
 static inline int rl_ui_icon_named(const char *name) {
@@ -162,6 +162,11 @@ static inline unsigned icon_sample(int icon, int level, float x, float y) {
         on = PATH(4, 6.5f, 20, 6.5f) || PATH(9, 6.5f, 9, 3.5f, 15, 3.5f, 15, 6.5f) ||
              PATH(6.5f, 6.5f, 6.5f, 18, 9, 20.5f, 15, 20.5f, 17.5f, 18, 17.5f, 6.5f) ||
              PATH(10.5f, 10.5f, 10.5f, 16.5f) || PATH(13.5f, 10.5f, 13.5f, 16.5f);
+        break;
+    case RL_ICON_THERMOMETER:
+        on = PATH(8.5f, 8, 8.5f, 2.5f, 15.5f, 2.5f, 15.5f, 12, 18, 14.5f, 18, 19, 15.5f, 21.5f, 8.5f, 21.5f,
+                  6, 19, 6, 14.5f, 8.5f, 12, 8.5f, 8) ||
+             PATH(12, 8, 12, 16) || SOLID(9.5f, 14.25f, 14.5f, 18.75f, 1.5f, 1.5f, 1.5f, 1.5f);
         break;
     default: break;
     }

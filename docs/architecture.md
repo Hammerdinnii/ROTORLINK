@@ -170,7 +170,14 @@ Result:
   setting picks all of them (default), only the coloured ones, or none. The worker reads the
   status files once per `poll_ms`; only a change posts a new card to the UI thread, which replaces
   a disabled group (never focused, takes no keys) in the UI's root and restacks an open popup
-  above it. It is hidden while an app holds the GUI lease or the UI is busy.
+  above it. It is hidden while an app holds the GUI lease or the UI is busy. Where the pills are
+  wider than the card, grey ones go first.
+  The last pill, nearest the goggles' battery readout, is core.display's own: that battery's
+  temperature in whole °C (`battemp.h`, the `battery_temp` setting, on by default and independent
+  of `status_icons`). It comes from the same report in dji_sys' log as `rld`'s battery status
+  ([Control link](#control-link)): the worker reads the log's end every `temp_poll_ms`, only while
+  the pills can show, and drops the pill after `temp_missed` looks without a new report. It is
+  white on grey at every temperature, since no limit of DJI's for this battery is known here.
   The overlay card is one mod's always-on picture in the same way, analog's reception HUD: the
   mod holds `LOCK_EX` on `run/display/overlay.lock` and publishes `rl_popup.h` frames in
   `run/display/overlay` (`rl_popup_write_card` takes pixels already premultiplied). The worker

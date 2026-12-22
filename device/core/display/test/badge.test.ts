@@ -170,3 +170,47 @@ test("a FIFO where the status file goes is not read: no reader blocks on it", ()
   execFileSync("mkfifo", [path]);
   assert.deepEqual(run([`load ${path}`]), ["load=-1:"]);
 });
+
+const THERMO = "thermometer", WHITE = "ffffffff";
+
+test("the battery temperature stands last, nearest DJI's readouts, whatever status_icons says", () => {
+  const s = slots([net(JOINED), "temp 31"]);
+  assert.deepEqual([s.glyph, s.count], [[SIGNAL, PERSON, THERMO], [-1, -1, 31]]);
+  assert.equal(s.x[2], 260 - (56 + 2 + 2 * 14 + 26));
+  for (const show of ["active", "off"]) {
+    const only = slots([`show ${show}`, net(), "temp 31"]);
+    assert.deepEqual(only.x.filter((x) => x >= 0), [s.x[2]], show);
+    assert.equal(run([`show ${show}`, net(), "temp 31", "shown 0 0"]).at(-1), "shown=1", show);
+  }
+  assert.equal(run(["temp 31", "shown 1 0"]).at(-1), "shown=0", "an app has the screen");
+  assert.equal(run(["temp 31", "shown 0 1"]).at(-1), "shown=0", "the UI is busy");
+});
+
+test("a temperature has its sign and unit; -1 is a value, not none", () => {
+  const width = (t: number) => 260 - slots([`temp ${t}`]).x[0];
+  assert.equal(width(8), 98);
+  assert.equal(width(31), 112);
+  assert.equal(width(-1), 112);
+  assert.equal(width(-12), 126);
+  assert.equal(width(100), 126);
+  const text = 260 - 112 + 10 + 36 + 2;       // past the padding and the thermometer
+  const [minus, above, degree, c] = px(["temp -1"], [[text + 2, 20], [text + 2, 12], [text + 29, 11], [text + 41, 20]]);
+  assert.deepEqual([minus, degree, c], [WHITE, WHITE, WHITE]);
+  assert.equal(above, GREY_FILL, "the minus is one bar");
+});
+
+test("idle pills make room, from the left; coloured ones and the temperature stay", () => {
+  const fit = (lines: string[]) => slots([...lines, "fit"]);
+  assert.deepEqual(fit([net(), cast()]).glyph, [SIGNAL, PERSON, CAST], "nothing goes while all fit");
+  assert.deepEqual(fit([net(), cast(), "temp 31"]).glyph, [PERSON, CAST, THERMO]);
+  const joined = fit([net(JOINED), cast(), "temp 31"]);
+  assert.deepEqual([joined.glyph, joined.tone], [[SIGNAL, CAST, THERMO], [GREEN, GREY, GREY]]);
+  const full = fit([net(JOINED), cast("pill=cast green 1"), "mod picture -", "temp -12"]);
+  assert.deepEqual(full.glyph, [SIGNAL, CAST, THERMO], "five pills: no slot is written past the end");
+  assert.deepEqual(full.x, [-1, 54, 134], "coloured ones still too wide: cut from the left, never the temperature");
+});
+
+test("a new degree dirties the badge, the same one does not", () => {
+  const r = run(["temp 31", "sync", "temp 31", "sync", "temp 32", "sync", "sync"]);
+  assert.deepEqual(r.filter((s) => s.startsWith("changed")), ["changed=1", "changed=0", "changed=1", "changed=1"]);
+});

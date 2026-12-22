@@ -13,6 +13,7 @@ static uint32_t px[W * H];
 
 static const char *glyph_name(int icon) {
     static const char *const names[] = RL_HOME_GLYPHS;
+    if (icon == RL_ICON_THERMOMETER) return "thermometer";
     for (size_t i = 0; i < RL_HOME_GLYPHS_COUNT; i++) if (rl_ui_icon_named(names[i]) == icon) return names[i];
     return "dot";
 }
@@ -59,11 +60,15 @@ int main(void) {
         } else if (!strncmp(line, "show ", 5)) {
             show = badge_show_of(line + 5);
         } else if (!strcmp(line, "slots")) {
-            int x[RL_STATUS_BADGE_MAX];
+            int x[BADGE_SLOTS];
             badge_slots(show, &st, W, x);
             printf("slots");
             for (int i = 0; i < st.n; i++) printf(" %d:%s:%d:%d", x[i], glyph_name(st.p[i].glyph), st.p[i].tone, st.p[i].count);
             printf("\n");
+        } else if (!strncmp(line, "temp ", 5)) {
+            badge_add_temp(&st, atoi(line + 5));
+        } else if (!strcmp(line, "fit")) {
+            badge_fit(&st, W);
         } else if (!strcmp(line, "render")) {
             badge_render(px, W, H, show, &st);
             printf("rendered\n");

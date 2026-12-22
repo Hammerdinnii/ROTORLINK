@@ -231,13 +231,16 @@
     "peers": 8
   },
   "status_badge": {
-    "$comment": "core.display's status pills on the goggles' screen: a card left of DJI's own bottom readouts, as tall as their icons, with the pills mods declare (mod.json home.pills, docs/mods.md) right-aligned in Home order, at most max; the leftmost that do not fit in w are left out. Each pill is its status file's pill= line (glyph, tone, count, level), or the declared glyph in grey while the mod writes no live status. core.display's status_icons: all shows every pill, grey ones muted; active only the coloured ones; off none. It is hidden while an app holds the display lease and while the UI is busy. x/y/w/h are full-res screen pixels; poll_ms: how often the status files are read.",
+    "$comment": "core.display's status pills on the goggles' screen: a card left of DJI's own bottom readouts, as tall as their icons, with the pills mods declare (mod.json home.pills, docs/mods.md) right-aligned in Home order, at most max; the leftmost that do not fit in w are left out. Each pill is its status file's pill= line (glyph, tone, count, level), or the declared glyph in grey while the mod writes no live status; where they do not fit, grey ones go first. core.display's status_icons: all shows every pill, grey ones muted; active only the coloured ones; off none. It is hidden while an app holds the display lease and while the UI is busy. x/y/w/h are full-res screen pixels; poll_ms: how often the status files are read. core.display's own battery_temp pill, the goggles' battery temperature, comes on top of max, nearest DJI's readouts: temp_poll_ms between looks at paths.blackbox_log, temp_tail bytes of its end each (a report comes every 2 s; the log grows by up to 100 KB/s while analog runs), temp_missed looks without a new report until the pill goes.",
     "x": 990,
     "y": 974,
     "w": 260,
     "h": 40,
     "max": 4,
-    "poll_ms": 1000
+    "poll_ms": 1000,
+    "temp_poll_ms": 5000,
+    "temp_tail": 262144,
+    "temp_missed": 6
   },
   "liveview": {
     "$comment": "The encoded liveview stream (drone video + OSD, H.264 Annex-B) that dji_media_server produces for the phone app, read as a receiver of its media data channel (MDC, binder service mediadatacenter). channel/device/channel_id/pri/periodic/buffer_type/buffer_size/buffer_size2/max_buffer_count/async_receive are the channel's registration fields (mdc_channel_attr_t) and must equal the sender's: pipeline app_liveview_pipe.json. libs are loaded from paths.dji_lib_dir at run time, in this order.",
