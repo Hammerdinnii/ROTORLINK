@@ -37,13 +37,17 @@
   const selected = $derived(picked.length);
   const hidden = $derived(picked.filter((m) => !mods.some((x) => x.manifest.id === m.manifest.id)).length);
   const reinstall = $derived(!!app.status?.installed);
+  /** Installed mods this version doesn't have: they can't be ticked, and an install removes them */
+  const gone = $derived(app.bundle ? (app.status?.mods ?? []).map((m) => m.id)
+    .filter((id) => !isCore(id) && !app.bundle!.meta.mods.some((m) => m.manifest.id === id)) : []);
   const blocked = $derived(!!app.busy);
   const icon = (m: Manifest) => modIcon(m.id);
 
   function toggle(id: string, on: boolean) {
     chosen = on ? [...new Set([...chosen, id])] : chosen.filter((x) => x !== id);
   }
-  const go = (ram: boolean) => app.install([...new Set([...chosen, ...required.keys()])], { ram });
+  const go = (ram: boolean) => app.install([...new Set([...chosen, ...required.keys()])].filter((id) => !gone.includes(id)),
+    { ram, downgrade: !!app.downgrade });
 </script>
 
 {#if localModIds.length || MARKETPLACE && (app.status?.mods?.some((mod) => mod.kind !== "core") ||
@@ -87,6 +91,14 @@
           make them start by themselves afterwards.
         {/if}
       </p>
+
+      {#if gone.length}
+        <div class="note warn" data-testid="gone-mods">
+          <Icon name="alert" />
+          <strong>Not in this version: {gone.join(", ")}.</strong>
+          <span>Installing removes {gone.length === 1 ? "it" : "them"} from the goggles; the settings stay. Cancel to keep {gone.length === 1 ? "it" : "them"}.</span>
+        </div>
+      {/if}
 
       <ul class="mods" aria-label="Mods">
         {#each mods as m (m.manifest.id)}

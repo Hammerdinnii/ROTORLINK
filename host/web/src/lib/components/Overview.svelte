@@ -69,15 +69,17 @@
     void goto(resolve("/app/install"));
   };
   const without = (_id: string) => { openInstall("install"); };
+  // with mods installed, the install screen shows what stays before anything is written
+  const review = () => openInstall(MARKETPLACE ? "marketplace" : "install");
   // a full install of the installed mods (a new version, switched as a whole: no half-updated mix)
   const update = (ram: boolean) => {
-    if (installedMods.length && MARKETPLACE) openInstall("marketplace");
+    if (installedMods.length) review();
     else void app.install(app.update?.selection ?? app.selection(), { ram });
   };
   const upd = $derived(app.update);
   const down = $derived(upd ? null : app.downgrade);
   const downgrade = (ram: boolean) => {
-    if (installedMods.length && MARKETPLACE) openInstall("marketplace");
+    if (installedMods.length) review();
     else void app.install(app.downgrade?.selection ?? app.selection(), { ram, downgrade: true });
   };
   // a crash notice can be dismissed; it comes back only for a different crash
@@ -189,7 +191,7 @@
       <div style="display: flex; gap: 12px; align-items: center; justify-content: space-between">
         <div style="display: grid; gap: 4px">
           <strong>Update available{upd.from !== upd.to ? `: ${upd.from} → ${upd.to}` : ""}</strong>
-          {#if installedMods.length}<span>Review the update and choose a permanent install or a try.</span>{/if}
+          {#if installedMods.length}<span>Review it with your mods first. Nothing is installed yet.</span>{/if}
         </div>
         {#if installedMods.length}
           <button class="primary" onclick={() => update(false)} disabled={!!app.busy}><Icon name="download" size={18} /> Review update</button>

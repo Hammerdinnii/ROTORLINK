@@ -1,41 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
 import { test } from "node:test";
-import { compileModule } from "svelte/compiler";
-import ts from "typescript";
 import { USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, type LinkEvent } from "#core/link.ts";
 import type { WebAdbDevice } from "../src/lib/webadb.ts";
+import { appModule } from "./appmodule.ts";
 
 test("losing a control link cannot fall back to another pair of goggles' ADB settings", async (t) => {
-  const appUrl = new URL("../src/lib/app.svelte.ts", import.meta.url);
-  const linkUrl = new URL("../../core/src/link.ts", import.meta.url);
-  const moduleUrl = (source: string) => ({ url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true });
-  const hook = registerHooks({
-    resolve(specifier, context, next) {
-      if (context.parentURL === appUrl.href) {
-        if (specifier === "$app/paths") return moduleUrl("export const asset = (p) => p;");
-        if (specifier === "./site.ts") return moduleUrl('export const SOURCE = "official", BUNDLE_PATH = "", BUNDLE_SHA256 = null, MARKETPLACE = false, PREVIEW_PR = undefined;');
-        if (specifier === "./update.svelte.ts") return moduleUrl('export const BUSY_LOCK = "test";');
-        if (specifier === "./connection.svelte.ts") return moduleUrl("export const connection = {};");
-        if (specifier === "#core/link.ts") return moduleUrl(`export * from ${JSON.stringify(linkUrl.href)};
-          export const connectControl = (usb) => usb.fixtureLink;`);
-      }
-      return next(specifier, context);
-    },
-    load(url, context, next) {
-      // Node 24.11's default load gives a CommonJS file (semver and ajv, through the manifest) no source, which the
-      // chain then refuses; a .js file whose package names no type is CommonJS
-      if (url.startsWith("file:") && /\.c?js$/.test(url) && (context.format ?? "commonjs") === "commonjs")
-        return { format: "commonjs", source: readFileSync(new URL(url)), shortCircuit: true };
-      if (url !== appUrl.href) return next(url, context);
-      const plain = ts.transpileModule(readFileSync(appUrl, "utf8"), {
-        compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
-      }).outputText;
-      return { source: compileModule(plain, { generate: "client" }).js.code, format: "module", shortCircuit: true };
-    },
-  });
-  t.after(() => hook.deregister());
+  const load = appModule(t, { connectControl: "(usb) => usb.fixtureLink" });
 
   let emit: ((event: LinkEvent) => void) | undefined;
   class Link {
@@ -62,7 +32,7 @@ test("losing a control link cannot fall back to another pair of goggles' ADB set
   const asAdb = (fixture: AdbFixture) => fixture as unknown as WebAdbDevice;
   Object.defineProperty(navigator, "usb", { configurable: true, value: { async getDevices() { return [b]; }, addEventListener() {} } });
   t.after(() => Reflect.deleteProperty(navigator, "usb"));
-  const { app } = await import("../src/lib/app.svelte.ts");
+  const { app } = await load();
   const password = async () => (await app.g?.getConfig("network"))?.ap_psk;
   const loseLink = () => {
     app.disconnected = true;

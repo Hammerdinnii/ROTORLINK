@@ -135,18 +135,25 @@ class App {
   /** running for display: healthy, or the early report says so */
   get running() { return isRunning(this.status); }
   get suspect() { return suspect(this.status); }
+  /** The installed mods are updated apart from this site's bundle, by a plan that keeps them (a
+   *  marketplace, the dev server's local mods). Otherwise the bundle carries them, and what an
+   *  update doesn't list is gone from the goggles. */
+  private get modsApart(): boolean {
+    return (MARKETPLACE || localModIds.length > 0) && !!this.status?.mods?.some((mod) => mod.kind !== "core");
+  }
   /** what this site's bundle would change on the goggles (a new version, a changed mod), or null */
   get update(): Update | null {
     if (!this.status?.installed || !this.bundle) return null;
-    return this.status.mods?.some((mod) => mod.kind !== "core")
-      ? platformUpdateFor(this.status, this.bundle)
-      : updateFor(this.status, this.bundle);
+    if (this.modsApart) return platformUpdateFor(this.status, this.bundle);
+    const u = updateFor(this.status, this.bundle);
+    // only losing a mod this bundle never had (installed from elsewhere) is no update
+    return u && (u.from !== u.to || u.core || u.changed.length) ? u : null;
   }
   /** What this site's bundle would change when it is older than what the goggles run (developer
    *  mode only: the normal install never goes back) */
   get downgrade(): Update | null {
     if (!this.devMode || !this.status?.installed || !this.bundle) return null;
-    return this.status.mods?.some((mod) => mod.kind !== "core")
+    return this.modsApart
       ? platformDowngradeFor(this.status, this.bundle)
       : downgradeFor(this.status, this.bundle);
   }
