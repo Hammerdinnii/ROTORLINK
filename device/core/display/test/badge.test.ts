@@ -171,7 +171,7 @@ test("a FIFO where the status file goes is not read: no reader blocks on it", ()
   assert.deepEqual(run([`load ${path}`]), ["load=-1:"]);
 });
 
-const THERMO = "thermometer", WHITE = "ffffffff";
+const THERMO = "thermometer", CHIP = "chip", WHITE = "ffffffff";
 
 test("the battery temperature stands last, nearest DJI's readouts, whatever status_icons says", () => {
   const s = slots([net(JOINED), "temp 31"]);
@@ -208,6 +208,22 @@ test("idle pills make room, from the left; coloured ones and the temperature sta
   const full = fit([net(JOINED), cast("pill=cast green 1"), "mod picture -", "temp -12"]);
   assert.deepEqual(full.glyph, [SIGNAL, CAST, THERMO], "five pills: no slot is written past the end");
   assert.deepEqual(full.x, [-1, 54, 134], "coloured ones still too wide: cut from the left, never the temperature");
+});
+
+test("the chip's temperature stands left of the battery's, with its own glyph", () => {
+  const s = slots(["chip 49", "temp 25"]);
+  assert.deepEqual([s.glyph, s.count, s.x], [[CHIP, THERMO], [49, 25], [260 - 112 - 8 - 112, 260 - 112]]);
+  assert.deepEqual(slots(["show off", "chip 119F", "temp 100F", "fit"]).x, [0, 134], "the widest two still fit");
+});
+
+test("the chip's temperature makes room for coloured pills, never the last temperature", () => {
+  const fit = (lines: string[]) => slots([...lines, "fit"]).glyph;
+  assert.deepEqual(fit([net(), cast(), "chip 49", "temp 25"]), [CHIP, THERMO], "idle pills go first");
+  assert.deepEqual(fit([net(), cast("pill=cast green -"), "chip 49", "temp 25"]), [CAST, THERMO]);
+  assert.deepEqual(fit([cast("pill=cast green -"), "chip 49"]), [CAST, CHIP], "alone it is the last");
+  const full = fit([net(JOINED), cast("pill=cast green 1"), "mod picture green -", "mod display green 1", "chip 49", "temp 25"]);
+  assert.equal(full.at(-1), THERMO, "six pills: no slot is written past the end");
+  assert.ok(!full.includes(CHIP));
 });
 
 test("Fahrenheit has its own letter in the same place; a new unit alone dirties the badge", () => {

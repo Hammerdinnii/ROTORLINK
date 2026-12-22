@@ -53,7 +53,8 @@
  *    pills: never focused, takes no keys; gone while the GUI is hidden, the UI is
  *    busy or a popup shows. Only the changed part of a frame is copied and redrawn.
  *  - The status pills (badge.h) left of DJI's bottom readouts: what the mods declare, and
- *    the temperature of the goggles' battery (battemp.h) with the battery_temp setting on.
+ *    the temperatures of the goggles' battery and main chip (temps.h) with the battery_temp
+ *    and chip_temp settings on.
  *  - DJI's double tap (doubletap.h): with the double_tap setting off, a tap
  *    no longer opens Real View; one that closes it still does.
  *
@@ -85,10 +86,10 @@
 #include "rl.h"
 #include "keyfilter.h"
 #include "slide.h"
+#include "temps.h"
 #include "tutorial.h"
 #include "bgsupp.h"
 #include "badge.h"
-#include "battemp.h"
 #include "doubletap.h"
 #include "uisound.h"
 
@@ -737,9 +738,9 @@ typedef struct {
 static badge_source g_bsrc[BADGE_SOURCES_MAX];
 static int g_nbsrc;
 static badge_show g_badge_mode;
-static int g_temp_on;                    /* setting battery_temp */
-static int g_temp_unit = 'C';            /* setting battery_temp_f: 'F' */
-static battemp g_temp;                   /* worker only */
+static int g_temp_on[TEMPS];             /* settings battery_temp, chip_temp */
+static int g_temp_unit = 'C';            /* setting temp_f: 'F' */
+static temps_value g_temp[TEMPS];        /* worker only */
 /* Ownership passes to the UI until it releases pending; drawn is what actually reached the screen. */
 static badge_state g_badge_drawn;
 static struct { badge_state state; uint32_t px[RL_STATUS_BADGE_W * RL_STATUS_BADGE_H]; } g_badge_job;
@@ -809,9 +810,12 @@ __attribute__((visibility("default"))) void rl_mod_changed(int what) {
     __atomic_store_n(&g_tap_allowed, allowed, __ATOMIC_RELAXED);
     int key = H->cfg_get(NULL, "console_key", value, sizeof value) > 0 && value[0] == '1';
     __atomic_store_n(&g_console_key, key, __ATOMIC_RELAXED);
-    int temp = H->cfg_get(NULL, "battery_temp", value, sizeof value) > 0 && value[0] == '1';
-    __atomic_store_n(&g_temp_on, temp, __ATOMIC_RELAXED);
-    int f = H->cfg_get(NULL, "battery_temp_f", value, sizeof value) > 0 && value[0] == '1';
+    static const char *const temps[TEMPS] = { [TEMP_BATTERY] = "battery_temp", [TEMP_CHIP] = "chip_temp" };
+    for (int i = 0; i < TEMPS; i++) {
+        int on = H->cfg_get(NULL, temps[i], value, sizeof value) > 0 && value[0] == '1';
+        __atomic_store_n(&g_temp_on[i], on, __ATOMIC_RELAXED);
+    }
+    int f = H->cfg_get(NULL, "temp_f", value, sizeof value) > 0 && value[0] == '1';
     __atomic_store_n(&g_temp_unit, f ? 'F' : 'C', __ATOMIC_RELAXED);
     badge_show mode = badge_show_of(H->cfg_get(NULL, "status_icons", value, sizeof value) >= 0 ? value : NULL);
     __atomic_store_n(&g_badge_mode, mode, __ATOMIC_RELAXED);
@@ -827,28 +831,32 @@ static int badge_blocked(void) {
            __atomic_load_n(&g_popup_now, __ATOMIC_RELAXED);
 }
 
-/* nothing to show, whatever the mods and the battery say */
+static int temp_on(int i) { return __atomic_load_n(&g_temp_on[i], __ATOMIC_RELAXED); }
+
+/* nothing to show, whatever the mods and the sensors say */
 static int badge_off(void) {
     int mods = g_nbsrc && __atomic_load_n(&g_badge_mode, __ATOMIC_RELAXED) != BADGE_SHOW_OFF;
-    return !mods && !__atomic_load_n(&g_temp_on, __ATOMIC_RELAXED);
+    return !mods && !temp_on(TEMP_BATTERY) && !temp_on(TEMP_CHIP);
 }
 
 /* By the clock, not by samples: after a while hidden the next look is due at once. */
 static void temp_poll(void) {
     static long long next;
-    static int told, without;
+    static int told[TEMPS], without[TEMPS];
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     long long now = ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
     if (now < next) return;
     next = now + RL_STATUS_BADGE_TEMP_POLL_MS;
-    battemp_look(&g_temp, RL_PATH_BLACKBOX_LOG);
-    if (told) return;
-    if (g_temp.known) {
-        RL_LOG(H, RL_INFO, "battery temperature: %.1f C", g_temp.c10 / 10.0);
-        told = 1;
-    } else if (++without == RL_STATUS_BADGE_TEMP_MISSED) {
-        RL_LOG(H, RL_WARN, "battery temperature: no report in %s", RL_PATH_BLACKBOX_LOG);
+    temps_look(g_temp, RL_PATH_BLACKBOX_LOG);
+    for (int i = 0; i < TEMPS; i++) {
+        if (told[i] || !temp_on(i)) continue;
+        if (g_temp[i].known) {
+            RL_LOG(H, RL_INFO, "%s temperature: %.1f C", temps_source[i].name, g_temp[i].c10 / 10.0);
+            told[i] = 1;
+        } else if (++without[i] == RL_STATUS_BADGE_TEMP_MISSED) {
+            RL_LOG(H, RL_WARN, "%s temperature: no report in %s", temps_source[i].name, RL_PATH_BLACKBOX_LOG);
+        }
     }
 }
 
@@ -926,11 +934,13 @@ static void badge_sync(int sample) {
         badge_state s = {0};
         for (int i = 0; i < g_nbsrc && mode != BADGE_SHOW_OFF; i++)
             badge_add(&s, g_bsrc[i].decl.glyph, g_bsrc[i].decl.n, badge_status(&g_bsrc[i]), mode);
-        if (__atomic_load_n(&g_temp_on, __ATOMIC_RELAXED)) {
-            temp_poll();
-            int unit = __atomic_load_n(&g_temp_unit, __ATOMIC_RELAXED);
-            if (g_temp.known) badge_add_temp(&s, battemp_degrees(&g_temp, unit), unit);
-        }
+        int unit = __atomic_load_n(&g_temp_unit, __ATOMIC_RELAXED);
+        int battery = temp_on(TEMP_BATTERY), chip = temp_on(TEMP_CHIP);
+        if (battery || chip) temp_poll();
+        if (chip && g_temp[TEMP_CHIP].known)
+            badge_add_temp(&s, RL_ICON_CHIP, temps_degrees(&g_temp[TEMP_CHIP], unit), unit);
+        if (battery && g_temp[TEMP_BATTERY].known)
+            badge_add_temp(&s, RL_ICON_THERMOMETER, temps_degrees(&g_temp[TEMP_BATTERY], unit), unit);
         badge_fit(&s, RL_STATUS_BADGE_W);
         next = badge_visible(&s, mode, RL_STATUS_BADGE_W, 0);
     }

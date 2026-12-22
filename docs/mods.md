@@ -539,8 +539,8 @@ left on the home screen (with nothing of DJI's open; core.display's `console_key
 that off), on the category rail: Home on first use, the last category thereafter. Home is read-only: status cards, rows from mods that declare `home`, devices
 and viewers when present, and recent errors. OK on an error opens its line in Logs. Switches
 belong on the mods' pages. The status bar has live lines and Logs has a source pill per log.
-core.display draws pills by DJI's own readouts, next to its own battery temperature; where they
-do not all fit, grey ones are left out first. None of it knows a mod by name: a mod
+core.display draws pills by DJI's own readouts, next to its own battery and chip temperatures; where
+they do not all fit, grey ones are left out first. None of it knows a mod by name: a mod
 gets each part by declaring it in `home` and writing a status file. The limits (`cards`, `mods`,
 `devices`, `errors`, `footer`, `logs`, `sources`, `pills`, `peers`) and the glyph names are in
 `contract/device.json` `home`.

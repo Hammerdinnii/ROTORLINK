@@ -17,8 +17,8 @@ typedef struct {
     int unit;                          /* 'C' or 'F': count is a temperature, any value, drawn with its unit */
 } badge_pill;
 
-/* the mods' pills and core.display's own temperature */
-#define BADGE_SLOTS (RL_STATUS_BADGE_MAX + 1)
+/* the mods' pills and core.display's own two temperatures */
+#define BADGE_SLOTS (RL_STATUS_BADGE_MAX + 2)
 
 typedef struct {
     badge_pill p[BADGE_SLOTS];
@@ -77,10 +77,11 @@ static inline void badge_add(badge_state *s, const char decl[][16], int ndecl, c
     }
 }
 
-/* After the mods' pills: the last one stands nearest DJI's readouts, the goggles' battery. Grey as
- * it is a reading, not a state: no colour claims that a temperature is fine or too hot. */
-static inline void badge_add_temp(badge_state *s, int degrees, int unit) {
-    s->p[s->n++] = (badge_pill){ .glyph = RL_ICON_THERMOMETER, .tone = RL_TONE_GREY, .count = degrees, .unit = unit };
+/* After the mods' pills, the battery's last: that one stands nearest DJI's readout of the same
+ * battery. Grey as it is a reading, not a state: no colour claims that a temperature is fine or
+ * too hot. */
+static inline void badge_add_temp(badge_state *s, int glyph, int degrees, int unit) {
+    s->p[s->n++] = (badge_pill){ .glyph = glyph, .tone = RL_TONE_GREY, .count = degrees, .unit = unit };
 }
 
 static inline int badge_same(const badge_state *a, const badge_state *b) {
@@ -176,16 +177,18 @@ static inline int badge_slot_w(const badge_pill *p) {
 }
 
 /* Where the pills are wider than w, grey ones of mods go, from the left: an idle mod must not cost
- * another its coloured pill. What is still too wide badge_slots cuts. */
+ * another its coloured pill. Nor must a second temperature: it goes next, the last pill never.
+ * What is still too wide badge_slots cuts. */
 static inline void badge_fit(badge_state *s, int w) {
     int total = -BADGE_GAP;
     for (int i = 0; i < s->n; i++) total += badge_slot_w(&s->p[i]) + BADGE_GAP;
-    for (int i = 0; i < s->n && total > w;) {
-        if (s->p[i].unit || s->p[i].tone != RL_TONE_GREY) { i++; continue; }
-        total -= badge_slot_w(&s->p[i]) + BADGE_GAP;
-        s->n--;
-        memmove(&s->p[i], &s->p[i + 1], sizeof s->p[0] * (size_t)(s->n - i));
-    }
+    for (int temps = 0; temps < 2; temps++)
+        for (int i = 0; i < s->n - temps && total > w;) {
+            if (temps ? !s->p[i].unit : s->p[i].unit || s->p[i].tone != RL_TONE_GREY) { i++; continue; }
+            total -= badge_slot_w(&s->p[i]) + BADGE_GAP;
+            s->n--;
+            memmove(&s->p[i], &s->p[i + 1], sizeof s->p[0] * (size_t)(s->n - i));
+        }
 }
 
 /* right-aligned in order; the leftmost that no longer fit in w get -1 */

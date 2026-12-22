@@ -8,7 +8,7 @@ enum rl_ui_icon {
     RL_ICON_NONE, RL_ICON_HOME, RL_ICON_APPS, RL_ICON_SETTINGS, RL_ICON_SYSTEM, RL_ICON_WIFI,
     RL_ICON_CAST, RL_ICON_SIGNAL, RL_ICON_ROUTER, RL_ICON_DEVICES, RL_ICON_LOGS, RL_ICON_FAULT,
     RL_ICON_PERSON, RL_ICON_DISPLAY, RL_ICON_PICTURE, RL_ICON_REBOOT, RL_ICON_DISABLE,
-    RL_ICON_UNINSTALL, RL_ICON_THERMOMETER,
+    RL_ICON_UNINSTALL, RL_ICON_THERMOMETER, RL_ICON_CHIP,
 };
 
 static inline int rl_ui_icon_named(const char *name) {
@@ -168,6 +168,12 @@ static inline unsigned icon_sample(int icon, int level, float x, float y) {
                   6, 19, 6, 14.5f, 8.5f, 12, 8.5f, 8) ||
              PATH(12, 8, 12, 16) || SOLID(9.5f, 14.25f, 14.5f, 18.75f, 1.5f, 1.5f, 1.5f, 1.5f);
         break;
+    case RL_ICON_CHIP: {
+        float cx = icon_abs(x - 12), cy = icon_abs(y - 12);     /* pins: two on each side */
+        on = CUT(6, 6, 18, 18, 1.5f) || SOLID(9.5f, 9.5f, 14.5f, 14.5f, 0, 0, 0, 0) ||
+             (cx >= 2 && cx < 4 && cy >= 6 && cy < 10) || (cy >= 2 && cy < 4 && cx >= 6 && cx < 10);
+        break;
+    }
     default: break;
     }
 #undef ARC

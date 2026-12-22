@@ -47,7 +47,7 @@ computer and keeps ROTORLINK's PC-side tools.
 | [Screen Cast](mods/screencast) | The goggles' live view on a PC, over USB or Wi-Fi *(experimental)*. |
 | [Screen Recorder](mods/screenrec) | Record what the goggles show, menus included, with no aircraft linked: a switch in the ROTORLINK console, an MP4 on the SD card *(experimental)*. |
 | [Network](mods/network) | Wi-Fi hotspot or client for other mods *(experimental)*. |
-| Core ([display](device/core/display), [menu](device/core/menu), [settings](device/core/settings), [hub](device/core/hub), [link](device/core/link)) | Always installed: the *More* menu entry, settings pages, the console, the goggles' battery temperature on the screen, the control link and health monitoring. |
+| Core ([display](device/core/display), [menu](device/core/menu), [settings](device/core/settings), [hub](device/core/hub), [link](device/core/link)) | Always installed: the *More* menu entry, settings pages, the console, the goggles' battery and chip temperatures on the screen, the control link and health monitoring. |
 
 ## Install
 
