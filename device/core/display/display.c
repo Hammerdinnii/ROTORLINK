@@ -738,6 +738,7 @@ static badge_source g_bsrc[BADGE_SOURCES_MAX];
 static int g_nbsrc;
 static badge_show g_badge_mode;
 static int g_temp_on;                    /* setting battery_temp */
+static int g_temp_unit = 'C';            /* setting battery_temp_f: 'F' */
 static battemp g_temp;                   /* worker only */
 /* Ownership passes to the UI until it releases pending; drawn is what actually reached the screen. */
 static badge_state g_badge_drawn;
@@ -810,6 +811,8 @@ __attribute__((visibility("default"))) void rl_mod_changed(int what) {
     __atomic_store_n(&g_console_key, key, __ATOMIC_RELAXED);
     int temp = H->cfg_get(NULL, "battery_temp", value, sizeof value) > 0 && value[0] == '1';
     __atomic_store_n(&g_temp_on, temp, __ATOMIC_RELAXED);
+    int f = H->cfg_get(NULL, "battery_temp_f", value, sizeof value) > 0 && value[0] == '1';
+    __atomic_store_n(&g_temp_unit, f ? 'F' : 'C', __ATOMIC_RELAXED);
     badge_show mode = badge_show_of(H->cfg_get(NULL, "status_icons", value, sizeof value) >= 0 ? value : NULL);
     __atomic_store_n(&g_badge_mode, mode, __ATOMIC_RELAXED);
 }
@@ -842,7 +845,7 @@ static void temp_poll(void) {
     battemp_look(&g_temp, RL_PATH_BLACKBOX_LOG);
     if (told) return;
     if (g_temp.known) {
-        RL_LOG(H, RL_INFO, "battery temperature: %d C", g_temp.celsius);
+        RL_LOG(H, RL_INFO, "battery temperature: %.1f C", g_temp.c10 / 10.0);
         told = 1;
     } else if (++without == RL_STATUS_BADGE_TEMP_MISSED) {
         RL_LOG(H, RL_WARN, "battery temperature: no report in %s", RL_PATH_BLACKBOX_LOG);
@@ -925,7 +928,8 @@ static void badge_sync(int sample) {
             badge_add(&s, g_bsrc[i].decl.glyph, g_bsrc[i].decl.n, badge_status(&g_bsrc[i]), mode);
         if (__atomic_load_n(&g_temp_on, __ATOMIC_RELAXED)) {
             temp_poll();
-            if (g_temp.known) badge_add_temp(&s, g_temp.celsius);
+            int unit = __atomic_load_n(&g_temp_unit, __ATOMIC_RELAXED);
+            if (g_temp.known) badge_add_temp(&s, battemp_degrees(&g_temp, unit), unit);
         }
         badge_fit(&s, RL_STATUS_BADGE_W);
         next = badge_visible(&s, mode, RL_STATUS_BADGE_W, 0);

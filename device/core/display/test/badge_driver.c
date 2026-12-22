@@ -66,7 +66,8 @@ int main(void) {
             for (int i = 0; i < st.n; i++) printf(" %d:%s:%d:%d", x[i], glyph_name(st.p[i].glyph), st.p[i].tone, st.p[i].count);
             printf("\n");
         } else if (!strncmp(line, "temp ", 5)) {
-            badge_add_temp(&st, atoi(line + 5));
+            /* temp <degrees>[F] */
+            badge_add_temp(&st, atoi(line + 5), strchr(line, 'F') ? 'F' : 'C');
         } else if (!strcmp(line, "fit")) {
             badge_fit(&st, W);
         } else if (!strcmp(line, "render")) {

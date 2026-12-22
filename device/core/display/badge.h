@@ -14,7 +14,7 @@ typedef enum { BADGE_SHOW_ALL = 0, BADGE_SHOW_ACTIVE, BADGE_SHOW_OFF } badge_sho
 
 typedef struct {
     int glyph, tone, count, level;     /* count -1: none; level: the signal glyph's bars */
-    int celsius;                       /* count is a temperature: any value, drawn with its unit */
+    int unit;                          /* 'C' or 'F': count is a temperature, any value, drawn with its unit */
 } badge_pill;
 
 /* the mods' pills and core.display's own temperature */
@@ -61,7 +61,7 @@ static inline int badge_declarations(char *text, badge_decl out[BADGE_SOURCES_MA
 }
 
 static inline int badge_slot_on(badge_show show, const badge_pill *p) {
-    return p->celsius || show == BADGE_SHOW_ALL || (show == BADGE_SHOW_ACTIVE && p->tone != RL_TONE_GREY);
+    return p->unit || show == BADGE_SHOW_ALL || (show == BADGE_SHOW_ACTIVE && p->tone != RL_TONE_GREY);
 }
 
 /* one mod's pills, in Home order: what its live status writes, else its declared glyphs in grey.
@@ -79,8 +79,8 @@ static inline void badge_add(badge_state *s, const char decl[][16], int ndecl, c
 
 /* After the mods' pills: the last one stands nearest DJI's readouts, the goggles' battery. Grey as
  * it is a reading, not a state: no colour claims that a temperature is fine or too hot. */
-static inline void badge_add_temp(badge_state *s, int celsius) {
-    s->p[s->n++] = (badge_pill){ .glyph = RL_ICON_THERMOMETER, .tone = RL_TONE_GREY, .count = celsius, .celsius = 1 };
+static inline void badge_add_temp(badge_state *s, int degrees, int unit) {
+    s->p[s->n++] = (badge_pill){ .glyph = RL_ICON_THERMOMETER, .tone = RL_TONE_GREY, .count = degrees, .unit = unit };
 }
 
 static inline int badge_same(const badge_state *a, const badge_state *b) {
@@ -101,7 +101,7 @@ static const uint32_t badge_fill[] = { 0xa016191eu, 0xff3ec46du, 0xffffb020u, 0x
 #define BADGE_PAD 10
 #define BADGE_GLYPH 36
 #define BADGE_DIGIT 14
-#define BADGE_UNIT (12 + BADGE_DIGIT)   /* the degree sign and C */
+#define BADGE_UNIT (12 + BADGE_DIGIT)   /* the degree sign and C or F */
 
 static inline void badge_put(uint32_t *o, int w, int h, int x, int y, uint32_t argb, unsigned cov) {
     if (x < 0 || y < 0 || x >= w || y >= h) return;
@@ -151,11 +151,11 @@ static inline void badge_pill_edge(uint32_t *o, int w, int h, int x0, int y0, in
         }
 }
 
-enum { BADGE_CH_MINUS = 10, BADGE_CH_DEGREE, BADGE_CH_C };
+enum { BADGE_CH_MINUS = 10, BADGE_CH_DEGREE, BADGE_CH_C, BADGE_CH_F };
 static const uint8_t badge_digits[][5] = {
     { 7, 5, 5, 5, 7 }, { 2, 6, 2, 2, 7 }, { 7, 1, 7, 4, 7 }, { 7, 1, 7, 1, 7 }, { 5, 5, 7, 1, 1 },
     { 7, 4, 7, 1, 7 }, { 7, 4, 7, 5, 7 }, { 7, 1, 2, 2, 2 }, { 7, 5, 7, 5, 7 }, { 7, 5, 7, 1, 7 },
-    { 0, 0, 7, 0, 0 }, { 7, 5, 7, 0, 0 }, { 7, 4, 4, 4, 7 },
+    { 0, 0, 7, 0, 0 }, { 7, 5, 7, 0, 0 }, { 7, 4, 4, 4, 7 }, { 7, 4, 7, 4, 4 },
 };
 
 static inline void badge_digit(uint32_t *o, int w, int h, int x0, int y0, int d, int scale, uint32_t c) {
@@ -170,7 +170,7 @@ static inline int badge_ndigits(int v) {
 }
 
 static inline int badge_slot_w(const badge_pill *p) {
-    int text = p->celsius ? (p->count < 0) * BADGE_DIGIT + badge_ndigits(abs(p->count)) * BADGE_DIGIT + BADGE_UNIT
+    int text = p->unit ? (p->count < 0) * BADGE_DIGIT + badge_ndigits(abs(p->count)) * BADGE_DIGIT + BADGE_UNIT
              : p->count >= 0 ? badge_ndigits(p->count) * BADGE_DIGIT : 0;
     return BADGE_PAD * 2 + BADGE_GLYPH + (text ? 2 + text : 0);
 }
@@ -181,7 +181,7 @@ static inline void badge_fit(badge_state *s, int w) {
     int total = -BADGE_GAP;
     for (int i = 0; i < s->n; i++) total += badge_slot_w(&s->p[i]) + BADGE_GAP;
     for (int i = 0; i < s->n && total > w;) {
-        if (s->p[i].celsius || s->p[i].tone != RL_TONE_GREY) { i++; continue; }
+        if (s->p[i].unit || s->p[i].tone != RL_TONE_GREY) { i++; continue; }
         total -= badge_slot_w(&s->p[i]) + BADGE_GAP;
         s->n--;
         memmove(&s->p[i], &s->p[i + 1], sizeof s->p[0] * (size_t)(s->n - i));
@@ -234,12 +234,12 @@ static inline void badge_render(uint32_t *out, int w, int h, badge_show show, co
         if (x[i] < 0) continue;
         const badge_pill *p = &s->p[i];
         int sw = badge_slot_w(p);
-        uint32_t ink = p->celsius ? BADGE_LIGHT : p->tone == RL_TONE_GREY ? BADGE_MUTED : BADGE_INK;
+        uint32_t ink = p->unit ? BADGE_LIGHT : p->tone == RL_TONE_GREY ? BADGE_MUTED : BADGE_INK;
         badge_pill_fill(out, w, h, x[i], 0, x[i] + sw, h, 10, badge_fill[p->tone]);
         if (p->tone == RL_TONE_GREY) badge_pill_edge(out, w, h, x[i], 0, x[i] + sw, h, 10, 2, BADGE_EDGE);
         int gx = x[i] + BADGE_PAD, gy = (h - 28) / 2;
         badge_draw_glyph(out, w, h, gx, gy, p, ink);
-        if (p->count < 0 && !p->celsius) continue;
+        if (p->count < 0 && !p->unit) continue;
         int nd = badge_ndigits(abs(p->count)), dx = gx + BADGE_GLYPH + 2, dy = (h - 20) / 2;
         if (p->count < 0) {
             badge_digit(out, w, h, dx, dy, BADGE_CH_MINUS, 4, ink);
@@ -247,10 +247,10 @@ static inline void badge_render(uint32_t *out, int w, int h, badge_show show, co
         }
         for (int k = 0, d = abs(p->count); k < nd; k++, d /= 10)
             badge_digit(out, w, h, dx + (nd - 1 - k) * BADGE_DIGIT, dy, d % 10, 4, ink);
-        if (!p->celsius) continue;
+        if (!p->unit) continue;
         dx += nd * BADGE_DIGIT;
         badge_digit(out, w, h, dx, dy, BADGE_CH_DEGREE, 3, ink);
-        badge_digit(out, w, h, dx + BADGE_UNIT - BADGE_DIGIT, dy, BADGE_CH_C, 4, ink);
+        badge_digit(out, w, h, dx + BADGE_UNIT - BADGE_DIGIT, dy, p->unit == 'F' ? BADGE_CH_F : BADGE_CH_C, 4, ink);
     }
 }
 

@@ -210,6 +210,17 @@ test("idle pills make room, from the left; coloured ones and the temperature sta
   assert.deepEqual(full.x, [-1, 54, 134], "coloured ones still too wide: cut from the left, never the temperature");
 });
 
+test("Fahrenheit has its own letter in the same place; a new unit alone dirties the badge", () => {
+  assert.equal(slots(["temp 31F"]).x[0], slots(["temp 31"]).x[0]);
+  assert.equal(260 - slots(["temp 212F"]).x[0], 126);
+  const letter = 260 - 10 - 14;               // before the right padding
+  const probes: [number, number][] = [[letter + 1, 20], [letter + 9, 12], [letter + 5, 20], [letter + 9, 28]];
+  assert.deepEqual(px(["temp 31"], probes), [WHITE, WHITE, GREY_FILL, WHITE], "C");
+  assert.deepEqual(px(["temp 31F"], probes), [WHITE, WHITE, WHITE, GREY_FILL], "F");
+  const r = run(["temp 31", "sync", "temp 31F", "sync"]);
+  assert.deepEqual(r.filter((s) => s.startsWith("changed")), ["changed=1", "changed=1"]);
+});
+
 test("a new degree dirties the badge, the same one does not", () => {
   const r = run(["temp 31", "sync", "temp 31", "sync", "temp 32", "sync", "sync"]);
   assert.deepEqual(r.filter((s) => s.startsWith("changed")), ["changed=1", "changed=0", "changed=1", "changed=1"]);

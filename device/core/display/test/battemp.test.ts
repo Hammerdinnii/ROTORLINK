@@ -21,10 +21,12 @@ const report = (c10: number | string, soc = 97) =>
   `I DUSS7F  : 1,10,real_soc:${soc},bat_on_charge:1,full_capacity:2,current:0,temperature:${c10},len:43\n`;
 
 let n = 0;
-/** One look per log, by the same reader; the same text twice is the same file, unchanged. */
+/** One look per log, by the same reader; the same text twice is the same file, unchanged. "C" and
+ *  "F" are no logs but the unit from there on, with the value then shown. */
 function looks(...logs: (string | Buffer)[]): string[] {
   const files = new Map<string | Buffer, string>();
-  for (const l of logs) if (!files.has(l)) {
+  for (const l of logs) if (l === "C" || l === "F") files.set(l, l);
+  else if (!files.has(l)) {
     files.set(l, join(TMP, `log${n++}`));
     writeFileSync(files.get(l)!, l);
   }
@@ -61,6 +63,21 @@ test("only the end of a long log is read", () => {
 test("a value between two degrees does not flicker", () => {
   const log = (c10: number, i: number) => "-".repeat(i) + "\n" + report(c10);
   assert.deepEqual(looks(...[314, 316, 314, 317, 318, 316, 313, 312].map(log)), ["31", "31", "31", "31", "32", "32", "32", "31"]);
+});
+
+test("Fahrenheit: converted from the tenths, not from whole degrees Celsius", () => {
+  assert.deepEqual(looks("F", report(0)), ["none", "32"]);
+  assert.deepEqual(looks("F", report(314)), ["none", "89"], "31.4 °C is 88.5 °F; 31 °C would be 88");
+  assert.deepEqual(looks("F", report(-178)), ["none", "0"]);
+  assert.deepEqual(looks("F", report(-250)), ["none", "-13"]);
+  assert.deepEqual(looks("F", report(-400)), ["none", "-40"]);
+  assert.deepEqual(looks("F", report(1000)), ["none", "212"]);
+});
+
+test("a new unit shows at once, without a new report, and holds as steady", () => {
+  assert.deepEqual(looks(report(314), "F", "C", "F"), ["31", "89", "31", "89"]);
+  const log = (c10: number, i: number) => "-".repeat(i) + "\n" + report(c10);
+  assert.deepEqual(looks("F", ...[250, 252, 253, 252, 254, 255].map(log)), ["none", "77", "77", "77", "77", "77", "78"]);
 });
 
 test("without a new report the value goes, and comes back with one", () => {

@@ -24,7 +24,8 @@
 #define BATTEMP_MAX_C10 1000
 
 typedef struct {
-    int known, celsius;      /* what to show: whole degrees */
+    int known, c10;          /* the last report, tenths of a degree Celsius */
+    int unit, shown;         /* what battemp_degrees gave last: 'C' or 'F' (0: nothing yet), whole degrees */
     int missed;              /* looks in a row without a new report */
     long long at;            /* where the last report was in the log */
 } battemp;
@@ -68,19 +69,27 @@ static inline int battemp_read(const char *path, int *c10, long long *at) {
     return 1;
 }
 
-/* One look at the log. The shown degree follows only a change of 0.8, so a value between two
- * degrees does not flicker; without a new report for temp_missed looks there is none. */
+/* One look at the log; without a new report for temp_missed looks there is no value. */
 static inline void battemp_look(battemp *b, const char *path) {
     int c10;
     long long at;
     if (battemp_read(path, &c10, &at) && !(b->known && at == b->at)) {
-        if (!b->known || abs(c10 - b->celsius * 10) >= 8) b->celsius = (c10 + (c10 < 0 ? -5 : 5)) / 10;
+        b->c10 = c10;
         b->known = 1;
         b->missed = 0;
         b->at = at;
     } else if (b->known && ++b->missed >= RL_STATUS_BADGE_TEMP_MISSED) {
-        b->known = 0;
+        b->known = b->unit = 0;
     }
+}
+
+/* The known value in whole degrees of unit, 'C' or 'F'. It follows only a change of 0.8, so a
+ * value between two degrees does not flicker; another unit is rounded afresh. */
+static inline int battemp_degrees(battemp *b, int unit) {
+    int t = unit == 'F' ? b->c10 * 9 / 5 + 320 : b->c10;
+    if (b->unit != unit || abs(t - b->shown * 10) >= 8) b->shown = (t + (t < 0 ? -5 : 5)) / 10;
+    b->unit = unit;
+    return b->shown;
 }
 
 #endif
