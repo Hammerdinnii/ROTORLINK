@@ -171,11 +171,11 @@ test("a FIFO where the status file goes is not read: no reader blocks on it", ()
   assert.deepEqual(run([`load ${path}`]), ["load=-1:"]);
 });
 
-const THERMO = "thermometer", CHIP = "chip", WHITE = "ffffffff";
+const BATTERY = "battery", CHIP = "chip", WHITE = "ffffffff";
 
 test("the battery temperature stands last, nearest DJI's readouts, whatever status_icons says", () => {
   const s = slots([net(JOINED), "temp 31"]);
-  assert.deepEqual([s.glyph, s.count], [[SIGNAL, PERSON, THERMO], [-1, -1, 31]]);
+  assert.deepEqual([s.glyph, s.count], [[SIGNAL, PERSON, BATTERY], [-1, -1, 31]]);
   assert.equal(s.x[2], 260 - (56 + 2 + 2 * 14 + 26));
   for (const show of ["active", "off"]) {
     const only = slots([`show ${show}`, net(), "temp 31"]);
@@ -193,7 +193,7 @@ test("a temperature has its sign and unit; -1 is a value, not none", () => {
   assert.equal(width(-1), 112);
   assert.equal(width(-12), 126);
   assert.equal(width(100), 126);
-  const text = 260 - 112 + 10 + 36 + 2;       // past the padding and the thermometer
+  const text = 260 - 112 + 10 + 36 + 2;       // past the padding and the glyph
   const [minus, above, degree, c] = px(["temp -1"], [[text + 2, 20], [text + 2, 12], [text + 29, 11], [text + 41, 20]]);
   assert.deepEqual([minus, degree, c], [WHITE, WHITE, WHITE]);
   assert.equal(above, GREY_FILL, "the minus is one bar");
@@ -202,27 +202,27 @@ test("a temperature has its sign and unit; -1 is a value, not none", () => {
 test("idle pills make room, from the left; coloured ones and the temperature stay", () => {
   const fit = (lines: string[]) => slots([...lines, "fit"]);
   assert.deepEqual(fit([net(), cast()]).glyph, [SIGNAL, PERSON, CAST], "nothing goes while all fit");
-  assert.deepEqual(fit([net(), cast(), "temp 31"]).glyph, [PERSON, CAST, THERMO]);
+  assert.deepEqual(fit([net(), cast(), "temp 31"]).glyph, [PERSON, CAST, BATTERY]);
   const joined = fit([net(JOINED), cast(), "temp 31"]);
-  assert.deepEqual([joined.glyph, joined.tone], [[SIGNAL, CAST, THERMO], [GREEN, GREY, GREY]]);
+  assert.deepEqual([joined.glyph, joined.tone], [[SIGNAL, CAST, BATTERY], [GREEN, GREY, GREY]]);
   const full = fit([net(JOINED), cast("pill=cast green 1"), "mod picture -", "temp -12"]);
-  assert.deepEqual(full.glyph, [SIGNAL, CAST, THERMO], "five pills: no slot is written past the end");
+  assert.deepEqual(full.glyph, [SIGNAL, CAST, BATTERY], "five pills: no slot is written past the end");
   assert.deepEqual(full.x, [-1, 54, 134], "coloured ones still too wide: cut from the left, never the temperature");
 });
 
 test("the chip's temperature stands left of the battery's, with its own glyph", () => {
   const s = slots(["chip 49", "temp 25"]);
-  assert.deepEqual([s.glyph, s.count, s.x], [[CHIP, THERMO], [49, 25], [260 - 112 - 8 - 112, 260 - 112]]);
+  assert.deepEqual([s.glyph, s.count, s.x], [[CHIP, BATTERY], [49, 25], [260 - 112 - 8 - 112, 260 - 112]]);
   assert.deepEqual(slots(["show off", "chip 119F", "temp 100F", "fit"]).x, [0, 134], "the widest two still fit");
 });
 
 test("the chip's temperature makes room for coloured pills, never the last temperature", () => {
   const fit = (lines: string[]) => slots([...lines, "fit"]).glyph;
-  assert.deepEqual(fit([net(), cast(), "chip 49", "temp 25"]), [CHIP, THERMO], "idle pills go first");
-  assert.deepEqual(fit([net(), cast("pill=cast green -"), "chip 49", "temp 25"]), [CAST, THERMO]);
+  assert.deepEqual(fit([net(), cast(), "chip 49", "temp 25"]), [CHIP, BATTERY], "idle pills go first");
+  assert.deepEqual(fit([net(), cast("pill=cast green -"), "chip 49", "temp 25"]), [CAST, BATTERY]);
   assert.deepEqual(fit([cast("pill=cast green -"), "chip 49"]), [CAST, CHIP], "alone it is the last");
   const full = fit([net(JOINED), cast("pill=cast green 1"), "mod picture green -", "mod display green 1", "chip 49", "temp 25"]);
-  assert.equal(full.at(-1), THERMO, "six pills: no slot is written past the end");
+  assert.equal(full.at(-1), BATTERY, "six pills: no slot is written past the end");
   assert.ok(!full.includes(CHIP));
 });
 

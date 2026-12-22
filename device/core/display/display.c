@@ -940,7 +940,7 @@ static void badge_sync(int sample) {
         if (chip && g_temp[TEMP_CHIP].known)
             badge_add_temp(&s, RL_ICON_CHIP, temps_degrees(&g_temp[TEMP_CHIP], unit), unit);
         if (battery && g_temp[TEMP_BATTERY].known)
-            badge_add_temp(&s, RL_ICON_THERMOMETER, temps_degrees(&g_temp[TEMP_BATTERY], unit), unit);
+            badge_add_temp(&s, RL_ICON_BATTERY, temps_degrees(&g_temp[TEMP_BATTERY], unit), unit);
         badge_fit(&s, RL_STATUS_BADGE_W);
         next = badge_visible(&s, mode, RL_STATUS_BADGE_W, 0);
     }
