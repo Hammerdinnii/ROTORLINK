@@ -212,7 +212,7 @@ qualifies; `./rl dev test --container` provides an executable tmpfs.
   support attestations; private/internal repositories require GitHub Enterprise Cloud.
   Add `--source-digest <commit-sha>` to verification to require a specific source commit,
   or `--format json` to inspect the signed provenance, including the run URL.
-- Site: `https://rotorlink.dev/app/` is a Cloudflare Pages project. Its files are uploaded by hand:
+- Site: Cloudflare serves `https://rotorlink.dev/app/` as static files, uploaded by hand:
   the output of `./rl web --build` (`host/web/build`, zipped), or a release zip's `site/`. A site built
   with `--base` does not work there. [pages.yml](../.github/workflows/pages.yml) can publish a copy to
   GitHub Pages, only when run by hand (Actions → Pages → Run workflow), and needs Settings → Pages →
