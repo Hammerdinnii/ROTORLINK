@@ -198,9 +198,9 @@ qualifies; `./rl dev test --container` provides an executable tmpfs.
   runs by hand (`gh workflow run ci.yml --ref <branch>`). PR builds are versioned
   `<version>-pr-<n>-<commit>` (`RL_VERSION_SUFFIX`), main and local builds (`./rl dev build`,
   `./rl web`) `<version>-dev-<commit>`, so they differ from releases and other builds: the app
-  offers the release over them, never them over the release. Only release.yml and pages.yml
-  (on a tag) set `RL_VERSION_SUFFIX=none` for the plain version; release.yml fails unless the
-  built bundle's version is the release's.
+  offers the release over them, never them over the release. Only release.yml, and
+  build.yml and pages.yml on a tag, set `RL_VERSION_SUFFIX=none` for the plain version;
+  release.yml fails unless the built bundle's version is the release's.
 - Release: bump `version` in `package.json`, tag `v<version>`, push the tag →
   [release.yml](../.github/workflows/release.yml). Every release file gets a build-provenance attestation: `gh attestation verify rotorlink-<v>.zip -R
   Hammerdinnii/ROTORLINK` shows the commit and workflow run that built it (no signing keys involved).
@@ -212,11 +212,12 @@ qualifies; `./rl dev test --container` provides an executable tmpfs.
   support attestations; private/internal repositories require GitHub Enterprise Cloud.
   Add `--source-digest <commit-sha>` to verification to require a specific source commit,
   or `--format json` to inspect the signed provenance, including the run URL.
-- Site: [pages.yml](../.github/workflows/pages.yml) publishes the web app to GitHub Pages,
-  `https://hammerdinnii.github.io/ROTORLINK/app/`, on every release tag and when run by hand
-  (Actions → Pages → Run workflow). The repository's Settings → Pages → Source must be "GitHub
-  Actions". There is no hosted development or preview site: `./rl web --pr=<n>` serves a pull
-  request's CI site locally, from its own origin. CI artifacts are kept 14 days.
+- Site: `https://rotorlink.dev/app/` is a Cloudflare Pages project. Its files are uploaded by hand:
+  the output of `./rl web --build` (`host/web/build`, zipped), or a release zip's `site/`. A site built
+  with `--base` does not work there. [pages.yml](../.github/workflows/pages.yml) can publish a copy to
+  GitHub Pages, only when run by hand (Actions → Pages → Run workflow), and needs Settings → Pages →
+  Source set to "GitHub Actions". There is no hosted development or preview site:
+  `./rl web --pr=<n>` serves a pull request's CI site locally, from its own origin. CI artifacts are kept 14 days.
   When the account's Actions storage is full they cannot be saved: the run then passes with a
   warning, and `--pr` finds nothing to download.
 

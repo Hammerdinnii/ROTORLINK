@@ -6,7 +6,7 @@
 
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-informational)](LICENSE)
 
-**[Open the app](https://hammerdinnii.github.io/ROTORLINK/app/)** &nbsp;·&nbsp;
+**[Open the app](https://rotorlink.dev/app/)** &nbsp;·&nbsp;
 **[Write a mod](docs/mods.md)** &nbsp;·&nbsp;
 **[Safety](docs/safety.md)** &nbsp;·&nbsp;
 **[Issues](https://github.com/Hammerdinnii/ROTORLINK/issues)**
@@ -52,7 +52,7 @@ computer and keeps ROTORLINK's PC-side tools.
 ## Install
 
 **In the browser.** Power on the goggles (firmware `01.00.1600`), connect them over USB, open
-[the app](https://hammerdinnii.github.io/ROTORLINK/app/) in Chrome or Edge, click **Connect**,
+[the app](https://rotorlink.dev/app/) in Chrome or Edge, click **Connect**,
 choose mods, then **Install** (or **Try** for a session that ends at the next restart). On
 Windows the goggles' *BULK Interface (Interface 4)* needs the WinUSB driver once
 ([Zadig](https://zadig.akeo.ie)). iPhone and iPad cannot connect: iOS has no WebUSB.
@@ -110,7 +110,7 @@ device/core/     core.display, core.menu, core.settings, core.hub, core.link
 mods/            the mods ROTORLINK ships
 host/core/       TypeScript core shared by the web app and the CLI
 host/cli/        the ./rl CLI
-host/web/        the SvelteKit web app (static; GitHub Pages)
+host/web/        the SvelteKit web app (static; rotorlink.dev)
 companion/       the Python desktop Companion
 tools/           brand_assets.py (the logo files)
 ```

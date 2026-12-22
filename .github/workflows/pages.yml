@@ -1,11 +1,10 @@
 # The web app on GitHub Pages: https://<owner>.github.io/ROTORLINK/app/ (the repository's
-# Settings → Pages → Source must be "GitHub Actions"). Published from release tags, or by hand
-# (Actions → Pages → Run workflow) from the branch chosen there.
+# Settings → Pages → Source must be "GitHub Actions"). The site itself is https://rotorlink.dev
+# (docs/dev.md); this is a spare copy, published only by hand (Actions → Pages → Run workflow) from
+# the branch or tag chosen there, so a release does not fail where Pages is off.
 name: Pages
 run-name: Pages · ${{ github.ref_name }}
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 permissions:
   contents: read

@@ -46,7 +46,7 @@
           {/if}
         </span></div>
         {#if IS_DEV}
-          <span class="pv-body">This build may be unstable; use <a href={SITE_URL}>hammerdinnii.github.io/ROTORLINK</a> for normal use. "Try" runs it until the goggles restart.</span>
+          <span class="pv-body">This build may be unstable; use <a href={SITE_URL}>rotorlink.dev</a> for normal use. "Try" runs it until the goggles restart.</span>
         {:else}
           <span class="pv-body">Nobody has reviewed it yet. Use it only if you trust the change. "Try" runs it until the goggles restart.</span>
         {/if}

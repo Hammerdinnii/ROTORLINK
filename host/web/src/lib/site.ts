@@ -25,5 +25,5 @@ export const MARKETPLACE: boolean = !!import.meta.env?.VITE_RL_MOD_PROXY;
 export const BUNDLE_SHA256: string | null = import.meta.env.VITE_RL_BUNDLE_SHA256 || null;
 
 /** the project's main site and GitHub home (linked, never embedded: no third-party requests) */
-export const SITE_URL = "https://hammerdinnii.github.io/ROTORLINK";
+export const SITE_URL = "https://rotorlink.dev";
 export const REPO_URL = "https://github.com/Hammerdinnii/ROTORLINK";
