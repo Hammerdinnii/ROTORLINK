@@ -1,7 +1,7 @@
 """Serve the ROTORLINK web app on this PC and open it in the browser.
 
 The app is the static SvelteKit build of ``host/web`` made for the base path ``/ROTORLINK``
-(``./rl web --build --base=/ROTORLINK``). It talks to the goggles itself over WebUSB, so
+(``pnpm rl web --build --base=/ROTORLINK``). It talks to the goggles itself over WebUSB, so
 it needs a secure context (``http://127.0.0.1`` is one) and the goggles' USB interface:
 an adb server running on this PC holds that interface, and the browser cannot claim it
 until the server is stopped (:func:`adb_server_running`, ``adb kill-server``).
@@ -31,7 +31,7 @@ from .contract import WEB_BASE
 #: Preferred port; another one is taken when it is in use by something else.
 DEFAULT_PORT = 47391
 ENV_BUILD = "ROTORLINK_WEB_BUILD"
-BUILD_COMMAND = f"./rl web --build --base={WEB_BASE}"
+BUILD_COMMAND = f"pnpm rl web --build --base={WEB_BASE}"
 #: Response header that marks this server (another Companion process can reuse it).
 MARK_HEADER = "X-ROTORLINK-Companion"
 

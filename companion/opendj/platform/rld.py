@@ -1,26 +1,33 @@
-"""Client for ``rld`` on the goggles: status, log, session start/stop, boot start, mod settings.
+"""Client for ROTORLINK on the goggles: status, log, session start/stop, boot start, mod settings.
 
-Every command prints one JSON object; the command lines are the ones ``host/core``
-(``rld.ts``, ``install.ts``, ``selinux.ts``) runs, so the Companion and the web app drive
-the goggles the same way. Installing, updating and removing mods is not here: that is
-the ROTORLINK app's (it verifies bundles and keeps a rollback).
+Reading (``rld status``, ``rld log``) runs over ``adb shell`` and changes nothing, so a poll
+leaves SELinux as it is. Every change is a request on the control link (:mod:`.link`), which
+``core.link`` answers by running ``rld``: the installed version's own server, started over adb
+for that one operation. Like every host's it makes SELinux permissive until the next reboot
+(docs/safety.md I8). Installing, updating and removing mods is not here: that is the ROTORLINK
+app's (it verifies bundles and keeps a rollback).
 """
 from __future__ import annotations
 
 import json
 import re
+import secrets
 import time
-from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Tuple
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 from ..core.errors import OpendjError
+from ..device.adb import ServerNotReady
+from ..version import __version__
 from . import contract as c
+from . import link as l
 
 Log = Callable[[str], None]
 NO_RLD = "RL_NO_RLD"
 
 #: Poll interval and start grace of :func:`wait_healthy`; tests shorten them.
-timing = {"poll_s": 1.0, "grace_s": 5.0, "retry_s": 1.0, "settle_s": 0.2}
+timing = {"poll_s": 1.0, "grace_s": 5.0, "settle_s": 0.2}
 
 
 class RldError(OpendjError):
@@ -42,11 +49,6 @@ def shq(s: str) -> str:
 # --------------------------------------------------------------------------- #
 # Status
 # --------------------------------------------------------------------------- #
-def kv(line: Optional[str]) -> Dict[str, int]:
-    """``"a=1 b=2"`` → ``{"a": 1, "b": 2}`` (numbers only), as session.ts ``kv``."""
-    return {m.group(1): int(m.group(2)) for m in re.finditer(r"([a-z_]+)=(-?\d+)", line or "")}
-
-
 @dataclass(frozen=True)
 class ModRef:
     id: str
@@ -56,7 +58,7 @@ class ModRef:
 
 @dataclass(frozen=True)
 class RldStatus:
-    """``rld status`` (device/runtime/rld/rld.c ``cmd_status``)."""
+    """``rld status`` (device/runtime/rld/rld.c ``status_text``)."""
     rld: str
     installed: bool
     version: Optional[str] = None
@@ -65,59 +67,75 @@ class RldStatus:
     index_error: Optional[str] = None
     tree: Optional[str] = None
     ram: bool = False
-    other_versions: Tuple[str, ...] = ()
-    boot_start_installed: bool = False
-    boot_trigger: Optional[bool] = None
     armed: bool = False
     disabled: bool = False
     attempts: int = 0
-    attempts_max: int = 0
-    usb_enabled: Optional[bool] = None
     usb_active: Optional[bool] = None
-    build_current: str = ""
-    build_installed: Optional[str] = None
-    last_boot: Optional[str] = None
     last_crash: Optional[str] = None
-    battery: Optional[dict] = None
     session_running: bool = False
-    session_info: Optional[str] = None
-    session_health: Optional[str] = None
-    stock_ui: str = ""
+    session_healthy: bool = False
+    session_ui: int = 0
     vendor_ro: Optional[bool] = None
-    raw: dict = field(default_factory=dict, compare=False, repr=False)
+    #: a version from before control protocol 2: it can be read, not driven
+    outdated: bool = False
+
+    @classmethod
+    def from_text(cls, out: str) -> "RldStatus":
+        """One ``name: value`` line per field; ``-`` for none."""
+        v = {}
+        for line in out.splitlines():
+            m = re.match(r"([a-z_]+): ?(.*)$", line.strip())
+            if m:
+                v.setdefault(m.group(1), m.group(2).strip())
+
+        def text(key: str) -> Optional[str]:
+            return v[key] if v.get(key, "-") not in ("", "-") else None
+
+        def flag(key: str) -> bool:
+            return v.get(key) == "yes"
+
+        session = v.get("session", "-")
+        ui = re.search(r"\bui (\d+)", session)
+        attempts = re.match(r"\d+", v.get("attempts", ""))
+        return cls(
+            rld=v.get("rld", ""), installed=flag("installed"), version=text("version"), dir=text("dir"),
+            mods=tuple(ModRef(i, ver, "core" if core else "mod") for i, ver, core in
+                       re.findall(r"([^\s,]+) ([^\s,]+)( \(core\))?(?:,|$)", v.get("mods", ""))),
+            index_error=text("index_error"), tree=text("tree"), ram=flag("ram"),
+            armed=flag("armed"), disabled=flag("disabled"), attempts=int(attempts.group()) if attempts else 0,
+            usb_active=", active now" in v["usb"] if "usb" in v else None, last_crash=text("last_crash"),
+            session_running=session != "-", session_healthy=", healthy," in session,
+            session_ui=int(ui.group(1)) if ui else 0,
+            vendor_ro=flag("vendor_ro") if text("vendor_ro") else None,
+        )
 
     @classmethod
     def from_json(cls, d: dict) -> "RldStatus":
-        usb = d.get("usb") or {}
-        build = d.get("build") or {}
+        """What ``rld`` 0.5.0 and older print."""
         session = d.get("session") or {}
+        info = session.get("info") or ""
+        ui = re.search(r"\bui=(\d+)", info)
         return cls(
             rld=str(d.get("rld", "")), installed=bool(d.get("installed")),
             version=d.get("version"), dir=d.get("dir"),
             mods=tuple(ModRef(str(m.get("id", "")), str(m.get("version", "")), str(m.get("kind", "mod")))
                        for m in d.get("mods") or []),
             index_error=d.get("index_error"), tree=d.get("tree"), ram=bool(d.get("ram")),
-            other_versions=tuple(d.get("other_versions") or ()),
-            boot_start_installed=bool(d.get("boot_start_installed")), boot_trigger=d.get("boot_trigger"),
             armed=bool(d.get("armed")), disabled=bool(d.get("disabled")),
-            attempts=int(d.get("attempts") or 0), attempts_max=int(d.get("attempts_max") or 0),
-            usb_enabled=usb.get("enabled"), usb_active=usb.get("active"),
-            build_current=str(build.get("current") or ""), build_installed=build.get("installed"),
-            last_boot=d.get("last_boot"), last_crash=d.get("last_crash"), battery=d.get("battery"),
-            session_running=bool(session.get("running")), session_info=session.get("info"),
-            session_health=session.get("health"), stock_ui=str(d.get("stock_ui") or ""),
-            vendor_ro=d.get("vendor_ro"), raw=dict(d),
+            attempts=int(d.get("attempts") or 0), usb_active=(d.get("usb") or {}).get("active"),
+            last_crash=d.get("last_crash"), session_running=bool(session.get("running")),
+            session_healthy="healthy=1" in info, session_ui=int(ui.group(1)) if ui else 0,
+            vendor_ro=d.get("vendor_ro"), outdated=True,
         )
 
-    # -- derived (rld.ts / session.ts) ----------------------------------------
+    # -- derived ----------------------------------------------------------------
     @property
     def healthy(self) -> bool:
-        return self.session_running and bool(re.search(r"healthy=1", self.session_info or ""))
+        return self.session_running and self.session_healthy
 
     @property
     def ui_pid(self) -> Optional[int]:
-        ui = kv(self.session_info).get("ui", 0)
-        return ui if ui > 0 else None
+        return self.session_ui or None
 
     @property
     def suspect(self) -> Optional[str]:
@@ -153,7 +171,8 @@ class RldStatus:
         ram = " (temporary RAM install)" if self.ram else ""
         mods = ", ".join(self.mod_ids) or "no mods"
         return (f"ROTORLINK {self.version}{ram}: {mods}; session {self.session_state}; "
-                f"start at power-on {self.boot_mode}")
+                f"start at power-on {self.boot_mode}"
+                + ("; update it with the ROTORLINK app" if self.outdated else ""))
 
     def as_dict(self) -> dict:
         return {
@@ -162,51 +181,22 @@ class RldStatus:
             "session": self.session_state, "healthy": self.healthy, "boot": self.boot_mode,
             "armed": self.armed, "disabled": self.disabled, "attempts": self.attempts,
             "usb_mode": self.usb_active, "last_crash": self.last_crash, "suspect": self.suspect,
-            "tree": self.tree, "vendor_ro": self.vendor_ro, "summary": self.summary(),
+            "tree": self.tree, "vendor_ro": self.vendor_ro, "outdated": self.outdated,
+            "summary": self.summary(),
         }
 
 
 # --------------------------------------------------------------------------- #
-# Commands
+# Reading (adb shell; changes nothing)
 # --------------------------------------------------------------------------- #
-def _answer(out: str) -> Optional[str]:
-    lines = [ln for ln in (out or "").strip().split("\n") if ln.startswith("{")]
-    return lines[-1] if lines else None
-
-
-def run(adb, args: str, bin: str = c.RLD, timeout: int = 60) -> dict:
-    """``<bin> <args> 2>&1``; the last JSON line, or ``{"ok": False, "error": …}``."""
-    out = adb.shell(f"{bin} {args} 2>&1", timeout=timeout) or ""
-    line = _answer(out)
-    cmd = args.split(" ")[0]
-    # a config reply carries passwords: never repeated in an error, whole or cut short
-    raw = "" if args.startswith("config") else out.strip()[-200:]
-    if line is None:
-        return {"ok": False, "error": f"rld {cmd}: no answer ({raw or 'no output'})"}
+def _old_answer(out: str) -> Optional[dict]:
+    """The JSON object ``rld`` 0.5.0 and older answer with. A newer one ends its status with one
+    that says ``ok: false``, for hosts of those versions: not an answer."""
     try:
-        j = json.loads(line)
+        j = json.loads(out.strip().split("\n")[-1])
     except ValueError:
-        return {"ok": False, "error": f"rld {cmd}: bad answer ({len(line)} bytes, not JSON)"}
-    return j if isinstance(j, dict) else {"ok": False, "error": f"rld {cmd}: bad answer (not an object)"}
-
-
-def run_ok(adb, args: str, bin: str = c.RLD, timeout: int = 60) -> dict:
-    r = run(adb, args, bin, timeout)
-    if not r.get("ok"):
-        raise RldError(str(r.get("error") or f"rld {args.split(' ')[0]} failed"))
-    return r
-
-
-def _retrying(fn, log: Log, tries: int = 4):
-    """Stopping the UI can re-enumerate USB and lose an answer: try again a few times."""
-    for i in range(tries):
-        try:
-            return fn()
-        except Exception as exc:  # noqa: BLE001 - the last one is raised
-            if i == tries - 1:
-                raise
-            log(f"  retrying: {getattr(exc, 'message', exc)}")
-            time.sleep(timing["retry_s"])
+        return None
+    return j if isinstance(j, dict) and j.get("ok") else None
 
 
 def status(adb) -> Optional[RldStatus]:
@@ -214,16 +204,12 @@ def status(adb) -> Optional[RldStatus]:
     out = adb.shell(f"if [ -x {shq(c.RLD)} ]; then {c.RLD} status 2>&1; else echo {NO_RLD}; fi") or ""
     if NO_RLD in out:
         return None
-    line = _answer(out)
-    if line is None:
+    old = _old_answer(out)
+    if old is not None:
+        return RldStatus.from_json(old)
+    if not re.search(r"^installed: (yes|no)\s*$", out, re.M):
         raise RldError(f"rld status: no answer ({out.strip()[-200:] or 'no output'})")
-    try:
-        j = json.loads(line)
-    except ValueError:
-        raise RldError(f"rld status: bad answer ({len(line)} bytes, not JSON)") from None
-    if not j.get("ok"):
-        raise RldError(str(j.get("error") or "rld status failed"))
-    return RldStatus.from_json(j)
+    return RldStatus.from_text(out)
 
 
 def require_status(adb) -> RldStatus:
@@ -234,25 +220,80 @@ def require_status(adb) -> RldStatus:
 
 
 def log(adb, lines: int = 300) -> str:
-    r = run(adb, f"log -n {int(lines)}")
-    return str(r.get("log") or "") if r.get("ok") else ""
+    out = adb.shell(f"if [ -x {shq(c.RLD)} ]; then {c.RLD} log -n {int(lines)} 2>&1; fi") or ""
+    old = _old_answer(out)
+    return str(old.get("log") or "") if old is not None else out.rstrip("\n")
 
 
-def journal(adb, text: str) -> None:
-    one_line = re.sub(r"[\r\n]", " ", text)[:300]
-    run(adb, f"journal {shq(one_line)}")
+# --------------------------------------------------------------------------- #
+# Changing (the control link)
+# --------------------------------------------------------------------------- #
+#: Seconds a request may take on the goggles (host/core/src/link.ts TIMEOUTS)
+READ_S, START_S, STOP_S = 8, 30, 40
 
 
-def config_get(adb, mod: str) -> dict:
-    return dict(run_ok(adb, f"config get {shq(mod)}").get("config") or {})
+@contextmanager
+def _link(adb, log: Log = lambda _s: None) -> "Iterator[Tuple[RldStatus, l.Link]]":
+    """The goggles' status and a link to them, for one operation."""
+    s = require_status(adb)
+    if s.outdated:
+        raise RldError(f"The goggles run ROTORLINK {s.version or s.rld}, which this Companion can only read.",
+                       hint="Update it with the ROTORLINK app: run 'rotorlink app' or click "
+                            "'Open the ROTORLINK app'.")
+    name = f"rotorlink-{secrets.token_hex(8)}"
+    try:
+        pipe = adb.connect_server(f"{shq(c.LINK)} --socket {name}", f"listening {name}", name)
+    except ServerNotReady as exc:
+        if re.search(r"(^|\s)enforcing\s*$", exc.output):
+            raise RldError(stayed_enforcing(firmware_version(adb)),
+                           hint="Status and logs still work. Changing anything needs a firmware "
+                                "the ROTORLINK app supports.") from exc
+        raise RldError(str(exc)) from exc
+    link = l.Link(pipe, on_progress=lambda step: log(f"  {step}"))
+    try:
+        link.hello(f"ROTORLINK Companion {__version__}", 10)
+        yield s, link
+    except (l.LinkError, OSError) as exc:
+        raise RldError(str(exc)) from exc
+    finally:
+        link.close()
+
+
+def config_get(adb, mod: str) -> Dict[str, str]:
+    with _link(adb) as (_s, link):
+        return _config(link, mod)
+
+
+def _config(link: l.Link, mod: str) -> Dict[str, str]:
+    r = link.request(l.R_GET_CONFIG, l.f_str(1, mod), f"read the settings of {mod}", READ_S)
+    return _settings(l.get_msg(l.get_msg(r, l.A_CONFIG), 1), 2)
+
+
+def _settings(msg: dict, fno: int) -> Dict[str, str]:
+    pairs = (l.parse(x) for x in msg.get(fno, []))
+    return {l.get_str(p, 1): l.get_str(p, 2) for p in pairs}
+
+
+#: What the goggles take (device/core/link/nanopb.options); more goes unanswered there
+SETTINGS_MAX, KEY_MAX, VALUE_MAX = 32, 39, 95
 
 
 def config_set(adb, mod: str, values: Dict[str, str]) -> dict:
     """Save settings of one mod; the answer's ``reload`` says whether a running session must reload."""
     if not values:
         raise RldError("Nothing to set.", hint="Give settings as key=value.")
-    pairs = " ".join(shq(f"{k}={v}") for k, v in values.items())
-    return run_ok(adb, f"config set {shq(mod)} {pairs}")
+    if len(values) > SETTINGS_MAX:
+        raise RldError(f"Too many settings at once: at most {SETTINGS_MAX}.")
+    for k, v in values.items():
+        if len(k.encode()) > KEY_MAX or len(str(v).encode()) > VALUE_MAX:
+            raise RldError(f"The setting {k[:KEY_MAX]} is too long for the goggles "
+                           f"(at most {VALUE_MAX} bytes).")
+    body = l.f_str(1, mod) + b"".join(
+        l.f_bytes(2, l.f_str(1, k) + l.f_str(2, str(v))) for k, v in values.items())
+    with _link(adb) as (s, link):
+        r = link.request(l.R_SET_CONFIG, body, f"save the settings of {mod}", READ_S)
+        reload = bool(l.get_int(l.get_msg(r, l.A_CONFIG_SET), 2))
+        return {"ok": True, "mod": mod, "reload": reload and s.session_running, "config": _config(link, mod)}
 
 
 # --------------------------------------------------------------------------- #
@@ -292,7 +333,8 @@ def stayed_enforcing(fw: Optional[str]) -> str:
 
 
 def make_permissive(adb) -> bool:
-    """Permissive until the next reboot (what every ``rl`` and web-app connection does, docs/safety.md I8)."""
+    """Permissive until the next reboot, without ROTORLINK's own server: for goggles that have none
+    installed (:mod:`.legacy`)."""
     if selinux_mode(adb) == "Permissive":
         return True
     adb.shell(devmem_script())
@@ -301,13 +343,6 @@ def make_permissive(adb) -> bool:
             return True
         time.sleep(timing["settle_s"])
     return False
-
-
-def require_permissive(adb) -> None:
-    if not make_permissive(adb):
-        raise RldError(stayed_enforcing(firmware_version(adb)),
-                       hint="Status and logs still work. Starting the mods needs a firmware "
-                            "the ROTORLINK app supports.")
 
 
 # --------------------------------------------------------------------------- #
@@ -344,37 +379,32 @@ def wait_healthy(adb, log: Log = lambda _s: None, timeout_s: float = 90.0,
     return last
 
 
-def stop(adb, log: Log = lambda _s: None) -> dict:
-    """End the session: the stock UI comes back. Needs no SELinux change."""
-    require_status(adb)
-    return _retrying(lambda: run_ok(adb, "stop"), log)
+def stop(adb, log: Log = lambda _s: None) -> None:
+    """End the session: the stock UI comes back."""
+    with _link(adb, log) as (_s, link):
+        link.request(l.R_STOP, b"", "stop the mods", STOP_S)
 
 
-def start(adb, log: Log = lambda _s: None, wait: bool = True, timeout_s: float = 90.0) -> Optional[RldStatus]:
-    """(Re)start the session as at boot: rld in the stock UI's domain, SELinux permissive."""
-    require_status(adb)
-    require_permissive(adb)
-    log("starting the mods…")
-    try:
-        _retrying(lambda: run_ok(adb, "stop"), log)
-    except Exception:  # noqa: BLE001 - a session that is not running is fine
-        pass
-    _retrying(lambda: run_ok(adb, "start --detach", bin=f"runcon {c.SESSION_DOMAIN} {c.RLD}"), log)
-    if not wait:
-        return status(adb)
-    s = wait_healthy(adb, log, timeout_s)
-    _check_healthy(s)
-    return s
+def start(adb, log: Log = lambda _s: None, timeout_s: float = 90.0) -> Optional[RldStatus]:
+    """(Re)start the session as at boot."""
+    with _link(adb, log) as (s, link):
+        log("starting the mods…")
+        if s.session_running:
+            link.request(l.R_STOP, b"", "stop the mods", STOP_S)
+        link.request(l.R_START, b"", "start the mods", START_S)
+    after = wait_healthy(adb, log, timeout_s)
+    _check_healthy(after)
+    return after
 
 
 def restart(adb, log: Log = lambda _s: None, timeout_s: float = 90.0) -> Optional[RldStatus]:
     """Apply changed settings: a running session reloads its UI, anything else starts one."""
-    s = require_status(adb)
-    ui = s.ui_pid
-    if not s.session_running or not ui:
+    ui = require_status(adb).ui_pid
+    if not ui:
         return start(adb, log, timeout_s=timeout_s)
-    log("reloading the mods…")
-    adb.shell(f"echo host > {shq(c.RELOAD_REQ)}")
+    with _link(adb, log) as (_s, link):
+        log("reloading the mods…")
+        link.request(l.R_RELOAD, b"", "reload the mods", READ_S)
     after = wait_healthy(adb, log, timeout_s, not_ui=ui)
     _check_healthy(after)
     return after
@@ -389,34 +419,14 @@ def _check_healthy(s: Optional[RldStatus]) -> None:
                         "the ROTORLINK app can turn the suspect mod off.")
 
 
-BOOT_MODES = ("on", "off", "never")
-
-
 def set_boot_mode(adb, mode: str, log: Log = lambda _s: None) -> RldStatus:
-    """Start at power-on (install.ts ``setBootMode``): ``on``, ``off``, or ``never`` (kill switch)."""
-    if mode not in BOOT_MODES:
+    """Start at power-on: ``on``, ``off``, or ``never`` (kill switch; a running session stops)."""
+    if mode not in l.BOOT_MODES:
         raise RldError(f"Unknown boot mode {mode!r}.", hint="Use on, off or never.")
-    if mode == "never":
-        run(adb, "stop")
-        run_ok(adb, "safe on")
-        return require_status(adb)
-    s = require_status(adb)
-    require_permissive(adb)
-    if mode == "off":
-        run_ok(adb, "disarm")
-        if s.disabled:
-            run_ok(adb, "safe off")
-        return require_status(adb)
-    if s.ram:
-        raise RldError("A temporary install is running: end it first (restart the goggles), "
-                       "then turn start at power-on on.")
-    if s.disabled:
-        run_ok(adb, "safe off")
-    try:
-        run_ok(adb, "arm")
-    except RldError:
-        if s.disabled:
-            run(adb, "safe on")
-        raise
-    log("start at power-on is on")
+    with _link(adb, log) as (s, link):
+        if mode == "on" and s.ram:
+            raise RldError("A temporary install is running: end it first (restart the goggles), "
+                           "then turn start at power-on on.")
+        link.request(l.R_BOOT, l.f_varint(1, l.BOOT_MODES[mode]), "set start at power-on", STOP_S)
+    log(f"start at power-on: {mode}")
     return require_status(adb)

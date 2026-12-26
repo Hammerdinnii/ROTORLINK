@@ -7,8 +7,8 @@ directories are removed with ``rmdir``, i.e. only when empty. ``/vendor`` is mad
 writable for the removal and read-only again right after, as the 0.4 Companion did,
 and checked to be read-only at the end.
 
-An old natartos install (``/vendor/natartos``) is not handled here: the ROTORLINK app
-removes it when it installs (``host/core/src/legacy.ts``).
+An old natartos install (``/vendor/natartos``) is not handled here: it goes with
+its own uninstaller, and the ROTORLINK app refuses to install next to it.
 """
 from __future__ import annotations
 
@@ -157,8 +157,8 @@ def clean(adb, yes: bool = False, log: Log = lambda _s: None) -> CleanResult:
     before = scan(adb)
     res = CleanResult(before, dry_run=not yes)
     if before.natartos:
-        res.notes.append(f"An old natartos install is in {c.LEGACY_NATARTOS}: the ROTORLINK app "
-                         "removes it when it installs.")
+        res.notes.append(f"An old natartos install is in {c.LEGACY_NATARTOS}: remove it with its "
+                         "own uninstaller, the ROTORLINK app refuses to install next to it.")
     if not yes or not before.found:
         return res
 

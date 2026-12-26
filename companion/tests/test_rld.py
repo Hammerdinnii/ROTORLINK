@@ -1,13 +1,14 @@
-"""The rld client: the command lines host/core sends, read-only status, and the session and
-start-at-power-on commands (no install, uninstall or commit from the Companion)."""
+"""The goggles client: read-only status and log over the shell, and the session, settings and
+start-at-power-on requests over the control link (no install or uninstall from the Companion)."""
 from __future__ import annotations
 
-import json
+import re
+from pathlib import Path
 
 import pytest
-from fake_adb import RLD, RUNCON, FakeAdb
+from fake_adb import LINK, RLD, FakeAdb
 
-from opendj.platform import rld
+from opendj.platform import link, rld
 
 STATUS_CMD = f"if [ -x '{RLD}' ]; then {RLD} status 2>&1; else echo RL_NO_RLD; fi"
 
@@ -23,10 +24,6 @@ def installed(**kw) -> FakeAdb:
     for k, v in kw.items():
         setattr(adb, k, v)
     return adb
-
-
-def changing(adb: FakeAdb):
-    return [c for c in adb.cmds if c != STATUS_CMD and not c.startswith("getenforce")]
 
 
 # -- status ------------------------------------------------------------------
@@ -57,10 +54,36 @@ def test_status_parses_rld_and_derives_the_session():
 
 
 def test_suspect_comes_from_the_last_crash():
-    base = {"ok": True, "rld": "0.5.0", "installed": True}
-    assert rld.RldStatus.from_json({**base, "last_crash": "x; suspect=analog; sig 6"}).suspect == "analog"
-    assert rld.RldStatus.from_json({**base, "last_crash": "x; suspect=unknown"}).suspect is None
-    assert rld.RldStatus.from_json(base).suspect is None
+    base = "rld: 0.6.0\ninstalled: yes\nlast_crash: "
+    assert rld.RldStatus.from_text(base + "x; suspect=analog; sig 6").suspect == "analog"
+    assert rld.RldStatus.from_text(base + "x; suspect=unknown").suspect is None
+    assert rld.RldStatus.from_text(base + "-").suspect is None
+
+
+def test_every_status_line_read_is_one_rld_prints():
+    src = Path(__file__).resolve().parents[2] / "device/runtime/rld/rld.c"
+    if not src.is_file():
+        pytest.skip("no device sources in this checkout")
+    printed = set(re.findall(r'printf\("([a-z_]+):', src.read_text(encoding="utf-8")))
+    code = Path(rld.__file__).read_text(encoding="utf-8")
+    body = code[code.index("def from_text"):code.index("def from_json")]
+    read = set(re.findall(r'(?:text|flag|v\.get)\("([a-z_]+)"', body))
+    assert {"installed", "mods", "session", "last_crash"} <= read <= printed
+    session = re.search(r'printf\("(session: %s, [^"]*)\\n"', src.read_text(encoding="utf-8")).group(1)
+    assert session == "session: %s, rld %d (%s), ui %d, %s, dir %s"
+
+
+def test_an_older_version_is_read_but_not_driven():
+    adb = installed(old_rld=True, session_running=True, healthy=True, ui_pid=7)
+    s = rld.status(adb)
+    assert s.outdated and s.healthy and s.ui_pid == 7 and s.mod_ids == ["pcdisplay"]
+    assert s.summary().endswith("update it with the ROTORLINK app")
+    assert rld.log(adb) == "2026-01-01T00:00:00 rld: boot start off"
+    for fn in (rld.start, rld.stop, rld.restart):
+        with pytest.raises(rld.RldError, match="can only read") as e:
+            fn(adb)
+        assert "ROTORLINK app" in e.value.hint
+    assert not adb.requests and adb.enforcing
 
 
 class _Out:
@@ -72,22 +95,10 @@ class _Out:
         return self.out
 
 
-def test_status_without_an_answer_or_with_bad_json_is_an_error():
-    with pytest.raises(rld.RldError, match="no answer"):
-        rld.status(_Out("segfault\n"))
-    with pytest.raises(rld.RldError, match="not JSON"):
-        rld.status(_Out("{not json\n"))
-    with pytest.raises(rld.RldError, match="index broken"):
-        rld.status(_Out(json.dumps({"ok": False, "error": "index broken"}) + "\n"))
-
-
-def test_a_config_reply_is_never_repeated_in_an_error():
-    r = rld.run(_Out("wifi password=hunter2 garbled"), "config get network")
-    assert r["ok"] is False and "hunter2" not in r["error"] and "no answer" in r["error"]
-    r = rld.run(_Out("something odd"), "log -n 5")
-    assert "something odd" in r["error"]
-    r = rld.run(_Out('{"ok": true, "log": "a"}\n{"ok": true, "log": "b"}\n'), "log -n 5")
-    assert r["log"] == "b"                                  # the last JSON line is the answer
+def test_status_without_an_answer_is_an_error():
+    for out in ("segfault\n", "{not json\n", '{"ok": false, "error": "index broken"}\n', ""):
+        with pytest.raises(rld.RldError, match="no answer"):
+            rld.status(_Out(out))
 
 
 # -- SELinux ----------------------------------------------------------------
@@ -106,23 +117,30 @@ def test_devmem_script_tries_every_matrix_address_and_writes_only_on_a_signature
 
 
 # -- session ----------------------------------------------------------------
-def test_start_makes_permissive_then_starts_in_the_session_domain_and_waits():
+def test_reading_changes_nothing_on_the_goggles():
+    adb = installed()
+    rld.status(adb)
+    rld.log(adb)
+    assert adb.enforcing and not adb.requests and not any(LINK in c for c in adb.cmds)
+
+
+def test_start_goes_over_the_link_and_waits():
     adb = installed()
     log = []
     s = rld.start(adb, log=log.append)
     assert s.healthy and adb.session_running and not adb.enforcing
-    devmem = next(i for i, c in enumerate(adb.cmds) if c.startswith("for A in"))
-    start = adb.cmds.index(f"{RUNCON}{RLD} start --detach 2>&1")
-    assert devmem < start
-    assert f"{RLD} stop 2>&1" in adb.cmds[devmem:start]           # stop first, as host/core
-    assert "starting the mods…" in log
+    assert adb.requests == ["start"]
+    assert log[0] == "starting the mods…" and "  a step" in log
+    rld.start(adb)                                            # over a running session: stop first
+    assert adb.requests == ["start", "stop", "start"]
 
 
-def test_start_refuses_under_enforcing_without_a_known_address():
+def test_changes_refuse_when_selinux_stays_enforcing():
     adb = installed(selinux_known=False)
-    with pytest.raises(rld.RldError, match="stays enforcing"):
-        rld.start(adb)
-    assert not any("start --detach" in c for c in adb.cmds) and not adb.session_running
+    for fn in (rld.start, rld.stop, lambda a: rld.config_get(a, "pcdisplay")):
+        with pytest.raises(rld.RldError, match="stays enforcing"):
+            fn(adb)
+    assert not adb.requests
 
 
 def test_start_names_the_suspect_when_the_mods_do_not_come_up():
@@ -139,84 +157,77 @@ def test_start_and_stop_need_rotorlink():
         assert adb.cmds == [STATUS_CMD]
 
 
-def test_stop_works_under_enforcing_and_changes_nothing_else():
+def test_stop_and_a_failed_request():
     adb = installed(session_running=True, healthy=True, ui_pid=99)
     rld.stop(adb)
-    assert not adb.session_running and adb.enforcing
-    assert changing(adb) == [f"{RLD} stop 2>&1"]
+    assert not adb.session_running and adb.requests == ["stop"]
+    adb.fail_request["stop"] = "the UI did not end"
+    with pytest.raises(rld.RldError, match="the UI did not end"):
+        rld.stop(adb)
 
 
-def test_restart_reloads_a_running_session_through_reload_req():
+def test_restart_reloads_a_running_session():
     adb = installed(session_running=True, healthy=True, ui_pid=500, enforcing=False)
     s = rld.restart(adb)
-    assert s.healthy and s.ui_pid == 501
-    assert "echo host > '/data/rotorlink/run/reload.req'" in adb.cmds
-    assert not any("start --detach" in c for c in adb.cmds)
+    assert s.healthy and s.ui_pid == 501 and adb.requests == ["reload"]
 
     adb = installed()                                          # not running: a start
-    assert rld.restart(adb).healthy
-    assert f"{RUNCON}{RLD} start --detach 2>&1" in adb.cmds
+    assert rld.restart(adb).healthy and adb.requests == ["start"]
 
 
 # -- start at power-on -------------------------------------------------------
-def test_boot_on_arms_and_lifts_the_kill_switch_first():
+def test_boot_modes():
     adb = installed(disabled=True)
     s = rld.set_boot_mode(adb, "on")
     assert s.boot_mode == "on" and adb.armed and not adb.disabled
-    rl = [c for c in changing(adb) if c.startswith(RLD)]
-    assert rl == [f"{RLD} safe off 2>&1", f"{RLD} arm 2>&1"]
-
-
-def test_boot_on_refuses_a_ram_install_and_puts_the_kill_switch_back_on_failure():
-    adb = installed(ram=True)
-    with pytest.raises(rld.RldError, match="temporary install"):
-        rld.set_boot_mode(adb, "on")
-    assert not adb.armed
-
-    class ArmFails(FakeAdb):
-        def _rld(self, args, domain):
-            if args[:1] == ["arm"]:
-                return json.dumps({"ok": False, "error": "cannot write /cache"})
-            return super()._rld(args, domain)
-
-    adb = ArmFails()
-    adb.rld_installed = adb.disabled = True
-    with pytest.raises(rld.RldError, match="cannot write /cache"):
-        rld.set_boot_mode(adb, "on")
-    assert adb.disabled and not adb.armed
-
-
-def test_boot_off_disarms_and_never_is_the_kill_switch():
-    adb = installed(armed=True, disabled=False)
     assert rld.set_boot_mode(adb, "off").boot_mode == "off" and not adb.armed
-
-    adb = installed(armed=True, session_running=True, healthy=True, ui_pid=7)
-    s = rld.set_boot_mode(adb, "never")                       # needs no SELinux change
-    assert s.boot_mode == "never" and adb.disabled and not adb.session_running and adb.enforcing
-    assert [c for c in changing(adb)] == [f"{RLD} stop 2>&1", f"{RLD} safe on 2>&1"]
-
+    adb.session_running = adb.healthy = True
+    s = rld.set_boot_mode(adb, "never")
+    assert s.boot_mode == "never" and adb.disabled and not adb.session_running
+    assert adb.requests == ["boot"] * 3
     with pytest.raises(rld.RldError, match="Unknown boot mode"):
         rld.set_boot_mode(adb, "sometimes")
 
 
-# -- config, log, journal -----------------------------------------------------
-def test_config_get_and_set_quote_every_pair():
+def test_boot_on_refuses_a_ram_install_and_reports_a_failure():
+    adb = installed(ram=True)
+    with pytest.raises(rld.RldError, match="temporary install"):
+        rld.set_boot_mode(adb, "on")
+    assert not adb.requests
+    adb = installed(fail_request={"boot": "cannot write /cache"})
+    with pytest.raises(rld.RldError, match="cannot write /cache"):
+        rld.set_boot_mode(adb, "on")
+
+
+# -- config, log --------------------------------------------------------------
+def test_config_get_and_set():
     adb = installed()
     out = rld.config_set(adb, "pcdisplay", {"name": "my pc", "bitrate": "20"})
     assert out["config"] == {"name": "my pc", "bitrate": "20"} and out["reload"] is False
-    assert f"{RLD} config set 'pcdisplay' 'name=my pc' 'bitrate=20' 2>&1" in adb.cmds
     assert rld.config_get(adb, "pcdisplay") == {"name": "my pc", "bitrate": "20"}
-    with pytest.raises(rld.RldError, match='no mod "nope"'):
+    adb.session_running = True
+    assert rld.config_set(adb, "pcdisplay", {"name": ""})["reload"] is True
+    with pytest.raises(rld.RldError, match="nope has no settings"):
         rld.config_get(adb, "nope")
     with pytest.raises(rld.RldError, match="Nothing to set"):
         rld.config_set(adb, "pcdisplay", {})
+    # a field over the goggles' size would go unanswered there; the value is a password for all we know
+    with pytest.raises(rld.RldError, match="psk is too long") as e:
+        rld.config_set(adb, "pcdisplay", {"psk": "x" * 96})
+    assert "xxx" not in str(e.value)
 
 
-def test_log_and_journal():
+def test_log():
     adb = installed()
     adb.rld_log = [f"line {i}" for i in range(10)]
     assert rld.log(adb, 3) == "line 7\nline 8\nline 9"
-    assert f"{RLD} log -n 3 2>&1" in adb.cmds
-    rld.journal(adb, "two\nlines")
-    assert adb.journal == ["two lines"]
     assert rld.log(FakeAdb()) == ""                            # no rld: empty, not an error
+
+
+def test_goggles_with_another_protocol_say_which_side_to_update(monkeypatch):
+    from fake_adb import FakeServer
+
+    adb = installed()
+    monkeypatch.setattr(adb, "connect_server", lambda *_a: FakeServer(adb, protocol=link.PROTOCOL + 1))
+    with pytest.raises(rld.RldError, match="update the Companion"):
+        rld.stop(adb)

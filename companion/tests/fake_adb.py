@@ -7,9 +7,10 @@ It models just enough of DJI Goggles 3 to run the Companion's device code with n
   write flips it (the read-back matches), and host/core's devmem script does the same on a
   firmware whose address is known (:attr:`selinux_known`);
 - kernel memory for the ``/dev/mem`` scanner (:meth:`set_memory`);
-- ``rld`` on the goggles (:attr:`rld_installed`): ``status`` shaped like rld.c's
-  ``cmd_status``, ``start --detach`` (only through ``runcon`` while permissive), ``stop``,
-  ``arm``/``disarm``/``safe``, ``config get|set``, ``log``, ``journal`` and ``reload.req``;
+- ``rld`` on the goggles (:attr:`rld_installed`): ``status`` as rld.c's ``status_text`` prints it
+  (or the JSON of 0.5.0 and older, :attr:`old_rld`) and ``log``;
+- ``core.link``'s server (:meth:`connect_server`), which makes SELinux permissive or refuses, and
+  answers the control protocol's requests (:attr:`requests` records them);
 - files of the 0.4 runtime (:attr:`files`, :attr:`dirs`, :attr:`legacy_procs`): removal by
   name, ``rmdir`` of empty directories, and ``/vendor`` that may be written only while
   remounted read-write.
@@ -25,12 +26,15 @@ import shlex
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from opendj.device.adb import ServerNotReady
+from opendj.platform import link as l
+
 ADDR = 0x17B6648                     # KNOWN_BUILDS["01.00.1400"]
 ENFORCING_WORD = 0x01000100
 PERMISSIVE_WORD = 0x01000000
 
 RLD = "/vendor/rotorlink/current/bin/rld"
-RUNCON = "runcon u:r:dji_services:s0 "
+LINK = "/vendor/rotorlink/current/core/bin/rotorlink_link"
 
 
 class FakeAdb:
@@ -62,6 +66,7 @@ class FakeAdb:
         self.ui_restarts = 0
         # rld
         self.rld_installed = False
+        self.old_rld = False             # 0.5.0 or older: JSON answers, no control protocol 2
         self.rld_version = "0.5.0"
         self.mods: List[Tuple[str, str, str]] = [("core.display", "0.5.0", "core"),
                                                  ("pcdisplay", "1.0.0", "mod")]
@@ -75,7 +80,8 @@ class FakeAdb:
         self.last_crash: Optional[str] = None
         self.rld_config: Dict[str, Dict[str, str]] = {}
         self.rld_log: List[str] = ["2026-01-01T00:00:00 rld: boot start off"]
-        self.journal: List[str] = []
+        self.requests: List[str] = []    # what the control link was asked, by name
+        self.fail_request: Dict[str, str] = {}   # request name -> the error it answers with
         self.cmds: List[str] = []
 
     # -- helpers for tests ---------------------------------------------------
@@ -169,90 +175,96 @@ class FakeAdb:
         return (f"mode=start rld=4000 ui={self.ui_pid} started=1700000000000 "
                 f"healthy={1 if self.healthy else 0} dir=/vendor/rotorlink/v{self.rld_version}")
 
-    def rld_status(self) -> dict:
-        return {
-            "ok": True, "rld": self.rld_version, "installed": True, "version": self.rld_version,
-            "dir": f"/vendor/rotorlink/v{self.rld_version}",
-            "mods": [{"id": i, "version": v, "kind": k} for i, v, k in self.mods],
-            "tree": None, "ram": self.ram, "other_versions": [],
-            "boot_start_installed": True, "boot_trigger": self.armed if not self.enforcing else None,
-            "armed": self.armed, "disabled": self.disabled, "attempts": 0, "attempts_max": 2,
-            "usb": {"enabled": False, "active": False},
-            "build": {"current": self.build, "installed": self.build},
-            "last_boot": None, "last_crash": self.last_crash,
-            "session": {"running": self.session_running, "info": self._session_info(),
-                        "health": (f"pid={self.ui_pid} loaded=3 expected=3 frames=10 t=4"
-                                   if self.session_running else None)},
-            "stock_ui": "stopped" if self.session_running else "running",
-            "vendor_ro": True,
-        }
+    def rld_status(self) -> str:
+        if self.old_rld:
+            return json.dumps({
+                "ok": True, "rld": self.rld_version, "installed": True, "version": self.rld_version,
+                "mods": [{"id": i, "version": v, "kind": k} for i, v, k in self.mods],
+                "ram": self.ram, "armed": self.armed, "disabled": self.disabled, "attempts": 0,
+                "usb": {"enabled": False, "active": False}, "last_crash": self.last_crash,
+                "session": {"running": self.session_running, "info": self._session_info()},
+                "vendor_ro": True})
 
-    def _rld(self, args: List[str], domain: bool) -> str:
-        if not self.rld_installed:
-            return f"/system/bin/sh: {RLD}: not found"
-        if domain and self.enforcing:
-            return "runcon: invalid context: u:r:dji_services:s0: Permission denied"
-        cmd = args[0] if args else ""
+        def yn(x) -> str:
+            return "yes" if x else "no"
 
-        def ok(**kw) -> str:
-            return json.dumps({"ok": True, **kw})
+        version_dir = f"v{self.rld_version}-0123456789ab"
+        return "\n".join([
+            f"rld: {self.rld_version}", "installed: yes", f"version: {self.rld_version}",
+            f"dir: {version_dir}",
+            "mods: " + ", ".join(f"{i} {v}" + (" (core)" if k == "core" else "") for i, v, k in self.mods),
+            "other_versions: -", "tree: -", f"ram: {yn(self.ram)}", "boot_start_installed: yes",
+            f"boot_trigger: {'not readable' if self.enforcing else yn(self.armed)}",
+            f"armed: {yn(self.armed)}", f"disabled: {yn(self.disabled)}", "attempts: 0 of 2",
+            "usb: off at boot start, not active now",
+            f"build: {self.build}", f"build_installed: {self.build}",
+            "last_boot: -", f"last_crash: {self.last_crash or '-'}", "battery: 80%, 31.5 C",
+            f"session: start, rld 4000 ({self.rld_version}), ui {self.ui_pid}, "
+            f"{'healthy' if self.healthy else 'not yet healthy'}, dir {version_dir}"
+            if self.session_running else "session: -",
+            f"health: ui {self.ui_pid}, 3 of 3 modules, 10 frames, 4 s"
+            if self.session_running else "health: -",
+            f"stock_ui: {'stopped' if self.session_running else 'running'}", "vendor_ro: yes",
+            json.dumps({"ok": False, "error": "rotorlink on the goggles needs a newer web app"})])
 
-        def fail(msg: str) -> str:
-            return json.dumps({"ok": False, "error": msg})
+    # -- core.link ------------------------------------------------------------
+    def connect_server(self, cmd: str, ready: str, name: str, timeout: float = 15.0) -> "FakeServer":
+        self.cmds.append(cmd)
+        assert cmd == f"'{LINK}' --socket {name}" and ready == f"listening {name}"
+        if self.enforcing and not self.selinux_known:
+            raise ServerNotReady("the goggles' server ended before it was ready", "enforcing")
+        self.enforcing = False
+        return FakeServer(self)
 
-        if cmd == "status":
-            return json.dumps(self.rld_status())
-        if cmd == "stop":
+    def handle_request(self, name: str, q: dict) -> Tuple[int, str, bytes]:
+        """``(code, message, body)`` of the Response, as device/core/link answers."""
+        self.requests.append(name)
+        if name in self.fail_request:
+            return 6, self.fail_request[name], b""
+        if name == "stop":
             self.session_running = self.healthy = False
-            return ok(stopped=True)
-        if cmd == "start":
-            if not domain:
-                return fail("start: not in the session's domain")
+        elif name == "start":
+            if self.session_running:
+                return 5, "the mods are running already", b""
             if self.disabled:
-                return fail("the kill switch is on (rld safe off first)")
-            self.ui_pid = self.ui_pid + 1 if self.ui_pid else 2000
-            if self.start_fails:
+                return 6, "the kill switch is on: no session starts (boot start on or off lifts it)", b""
+            self._start_ui()
+        elif name == "reload":
+            if not self.session_running:
+                return 4, "no session runs", b""
+            self._start_ui()
+        elif name == "boot":
+            mode = l.get_int(q, 1)
+            self.armed, self.disabled = mode == 1, mode == 3
+            if mode == 3:
                 self.session_running = self.healthy = False
-                self.last_crash = "2026-01-01 crash loop; suspect=pcdisplay; signal 11"
-            else:
-                self.session_running = self.healthy = True
-            return ok(detached=True)
-        if cmd == "arm":
-            if self.enforcing:
-                return fail("cannot write /cache: Permission denied")
-            if self.disabled:
-                return fail("the kill switch is on (rld safe off first)")
-            if self.ram:
-                return fail("boot start needs a real install, not a RAM one")
-            self.armed = True
-            return ok(armed=True)
-        if cmd == "disarm":
-            self.armed = False
-            return ok(armed=False)
-        if cmd == "safe" and len(args) > 1:
-            self.disabled = args[1] == "on"
-            return ok(disabled=self.disabled)
-        if cmd == "log":
-            n = int(args[2]) if len(args) > 2 and args[1] == "-n" else 50
-            return ok(log="\n".join(self.rld_log[-n:]))
-        if cmd == "journal":
-            self.journal.append(" ".join(args[1:]))
-            return ok()
-        if cmd == "config" and len(args) >= 3:
-            mod = args[2]
+        elif name in ("get_config", "set_config"):
+            mod = l.get_str(q, 1)
             if not any(i == mod for i, _v, _k in self.mods):
-                return fail(f"no mod \"{mod}\"")
+                return 9, f"{mod} has no settings in the installed version", b""
             conf = self.rld_config.setdefault(mod, {})
-            if args[1] == "get":
-                return ok(mod=mod, config=conf)
-            if args[1] == "set":
-                for pair in args[3:]:
-                    k, eq, v = pair.partition("=")
-                    if not eq or not k:
-                        return fail(f"expected key=value, got \"{pair}\"")
-                    conf[k] = v
-                return ok(mod=mod, reload=self.session_running, config=conf)
-        return fail(f"unknown command {cmd}")
+            if name == "set_config":
+                for x in q.get(2, []):
+                    p = l.parse(x)
+                    conf[l.get_str(p, 1)] = l.get_str(p, 2)
+                return 0, "", l.f_bytes(7, l.f_varint(2, True), keep_empty=True)
+            values = b"".join(l.f_bytes(2, l.f_str(1, k) + l.f_str(2, v)) for k, v in conf.items())
+            return 0, "", l.f_bytes(6, l.f_bytes(1, l.f_str(1, mod) + values))
+        return 0, "", b""
+
+    def _start_ui(self) -> None:
+        self.ui_pid = self.ui_pid + 1 if self.ui_pid else 2000
+        self.session_running = self.healthy = not self.start_fails
+        if self.start_fails:
+            self.last_crash = "2026-01-01 crash loop; suspect=pcdisplay; signal 11"
+
+    def _rld(self, args: List[str]) -> str:
+        if not self.rld_installed:
+            return ""
+        if args[:2] == ["log", "-n"]:
+            text = "\n".join(self.rld_log[-int(args[2]):])
+            return json.dumps({"ok": True, "log": text}) if self.old_rld else text
+        raise AssertionError(f"the Companion asks rld itself only for status and log, not {args}")
 
     # -- the shell dispatcher ---------------------------------------------------
     def shell(self, cmd: str, check: bool = False, timeout: int = 60) -> str:
@@ -261,16 +273,9 @@ class FakeAdb:
 
         # ---- rld ----
         if c.startswith(f"if [ -x '{RLD}' ]; then {RLD} status 2>&1; else echo RL_NO_RLD; fi"):
-            return json.dumps(self.rld_status()) + "\n" if self.rld_installed else "RL_NO_RLD\n"
-        for prefix, domain in ((RUNCON + RLD + " ", True), (RLD + " ", False)):
-            if c.startswith(prefix) and c.endswith(" 2>&1"):
-                return self._rld(shlex.split(c[len(prefix):-len(" 2>&1")]), domain) + "\n"
-        if c == "echo host > '/data/rotorlink/run/reload.req'":
-            if self.session_running:
-                self.ui_pid += 1
-                self.healthy = not self.start_fails
-                self.session_running = self.healthy
-            return ""
+            return self.rld_status() + "\n" if self.rld_installed else "RL_NO_RLD\n"
+        if c.startswith(f"if [ -x '{RLD}' ]; then {RLD} log ") and c.endswith(" 2>&1; fi"):
+            return self._rld(shlex.split(c.split(f"then {RLD} ", 1)[1][:-len(" 2>&1; fi")])) + "\n"
 
         # ---- SELinux ----
         if c.startswith("for A in 0x17b6648 0x17e6888; do V=$(busybox devmem $A 32"):
@@ -404,3 +409,38 @@ class FakeAdb:
                     empty = not any(x.startswith(p + "/") for x in list(self.files) + list(self.dirs))
                     if empty:
                         self.dirs.discard(p)
+
+
+class FakeServer:
+    """The pipe to ``rotorlink_link --socket``: one Hello, then the requests of :class:`FakeAdb`."""
+
+    NAMES = {l.R_GET_CONFIG: "get_config", l.R_SET_CONFIG: "set_config", l.R_RELOAD: "reload",
+             l.R_START: "start", l.R_STOP: "stop", l.R_BOOT: "boot"}
+
+    def __init__(self, goggles: FakeAdb, protocol: int = l.PROTOCOL):
+        self.goggles, self.protocol = goggles, protocol
+        self.frames = l.FrameReader()
+        self.out = bytearray()
+        self.closed = False
+
+    def write(self, data: bytes, timeout_ms: int) -> None:
+        for _channel, payload in self.frames.feed(data):
+            top = l.parse(payload)
+            if 1 in top:
+                self.out += l.frame(l.f_bytes(1, l.f_varint(1, self.protocol)
+                                              + l.f_str(2, self.goggles.rld_version)))
+                continue
+            q = l.get_msg(top, 2)
+            field_no = next(k for k in q if k != 1)
+            code, message, body = self.goggles.handle_request(self.NAMES[field_no], l.get_msg(q, field_no))
+            rid = l.f_varint(1, l.get_int(q, 1))
+            self.out += l.frame(l.f_bytes(3, l.f_bytes(5, rid + l.f_str(2, "a step"))))
+            self.out += l.frame(l.f_bytes(2, rid + l.f_varint(2, code) + l.f_str(3, message) + body))
+
+    def read(self, size: int, timeout_ms: int) -> bytes:
+        data = bytes(self.out[:size])
+        del self.out[:size]
+        return data
+
+    def close(self) -> None:
+        self.closed = True

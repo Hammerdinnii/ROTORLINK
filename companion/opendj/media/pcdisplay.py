@@ -1,16 +1,15 @@
 """PC Display client: the PC side of the ``pcdisplay`` mod's bridge (protocol version 4).
 
 The goggles run ``pcdisplay_bridge`` (``mods/pcdisplay``). The PC starts it over the control
-link (USB interface class/subclass/protocol FF/54/02, "control 1", the PC app's) with a
-``Launch`` request, then talks to it over the video interface (FF/54/03): a byte stream of
-records, each a u32 big-endian length and one protobuf ``Envelope``
-(``mods/pcdisplay/eyepiece-rpc.proto``). Both interfaces exist only in ROTORLINK's USB mode.
+link (:mod:`opendj.platform.link`, on a link interface of ROTORLINK's USB mode) with a
+``Launch`` request, then opens a stream to it on the same connection: records, each a u32
+big-endian length and one protobuf ``Envelope`` (``mods/pcdisplay/eyepiece-rpc.proto``).
 
-The protobuf is hand-coded (no dependency); the byte vectors in the tests are upstream's
-(``mods/pcdisplay/test/wire.test.ts``). Rules that are easy to get wrong, from the bridge's
-source: the PC writes first (a Ping), the bridge answers ``Info`` and ``Pong``; video needs an
-acknowledged ``Configure`` with the same codec; the first access unit after it must be a
-keyframe; one access unit may be at most 1 MiB; 5 s of silence drops the client.
+The byte vectors in the tests are upstream's (``mods/pcdisplay/test/wire.test.ts``). Rules that
+are easy to get wrong, from the bridge's source: the PC writes first (a Ping), the bridge
+answers ``Info`` and ``Pong``; video needs an acknowledged ``Configure`` with the same codec;
+the first access unit after it must be a keyframe; one access unit may be at most 1 MiB; 5 s of
+silence drops the client.
 """
 
 from __future__ import annotations
@@ -19,16 +18,28 @@ import struct
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Protocol
+from typing import Callable, Dict, List, Optional
+
+from ..platform.link import (
+    Link,
+    LinkError,
+    Pipe,
+    f_bytes,
+    f_varint,
+    get_float,
+    get_int,
+    get_str,
+    parse,
+)
 
 VID, PID = 0x2CA3, 0x0020
-USB_CLASS, USB_SUBCLASS = 0xFF, 0x54
-PROTO_CONTROL0, PROTO_CONTROL1, PROTO_VIDEO = 0x01, 0x02, 0x03
+USB_CLASS, USB_SUBCLASS, USB_LINK_PROTOCOL = 0xFF, 0x54, 0x01
 
 EP_VERSION = 4
 MAX_RECORD = 4 << 20  # bridge.h EP_MAX_PAYLOAD
 MAX_ACCESS_UNIT = 1 << 20  # hwdec.c: the decoder's stream buffers
 PANEL = (1920, 1080)
+ENTRY = "pcdisplay"  # the mod's app entry and its stream service
 
 CODEC_H264, CODEC_HEVC = 0, 1
 OP_RECENTER, OP_QUIT, OP_HEADTRACK = 1, 2, 3
@@ -42,106 +53,9 @@ F_CONFIGURE, F_CONFIGURE_ACK = 65, 66
 
 CONFIGURE_STATUS = {0: "ready", 1: "invalid", 2: "failed", 3: "unsupported"}
 
-# Control link (contract/rotorlink-control.proto): 'T', frame version 1, u16le flags, u32le length
-LINK_MAGIC, LINK_VERSION, LINK_PAYLOAD_MAX = 0x54, 1, 16384
-ROLE_PC_APP = 2
-LINK_CODES = {
-    0: "OK",
-    1: "UNKNOWN_REQUEST",
-    2: "INVALID",
-    3: "NOT_INSTALLED",
-    4: "NO_UI",
-    5: "ALREADY_RUNNING",
-    6: "FAILED",
-    7: "TIMEOUT",
-    8: "DENIED",
-    9: "NOT_FOUND",
-    10: "IO",
-}
-
 
 class PcDisplayError(RuntimeError):
     """The bridge, the control link or the USB transport refused or failed."""
-
-
-# --------------------------------------------------------------------------- protobuf
-
-
-def varint(n: int) -> bytes:
-    out = bytearray()
-    while True:
-        b = n & 0x7F
-        n >>= 7
-        if n:
-            out.append(b | 0x80)
-        else:
-            out.append(b)
-            return bytes(out)
-
-
-def f_varint(field_no: int, value: int) -> bytes:
-    """proto3: a zero or false scalar is left out."""
-    return b"" if not value else varint(field_no << 3) + varint(int(value))
-
-
-def f_bytes(field_no: int, data: bytes, keep_empty: bool = False) -> bytes:
-    if not data and not keep_empty:
-        return b""
-    return varint(field_no << 3 | 2) + varint(len(data)) + bytes(data)
-
-
-def parse(buf: bytes) -> Dict[int, List[object]]:
-    """Fields of one message: ints for varints, bytes for everything else (floats: ``<f``)."""
-    out: Dict[int, List[object]] = {}
-    i = 0
-
-    def rv() -> int:
-        nonlocal i
-        n = s = 0
-        while True:
-            if i >= len(buf):
-                raise PcDisplayError("protobuf: truncated varint")
-            b = buf[i]
-            i += 1
-            n |= (b & 0x7F) << s
-            s += 7
-            if not b & 0x80:
-                return n
-
-    while i < len(buf):
-        key = rv()
-        fno, wt = key >> 3, key & 7
-        v: object
-        if wt == 0:
-            v = rv()
-        elif wt == 1:
-            v, i = buf[i : i + 8], i + 8
-        elif wt == 2:
-            n = rv()
-            v, i = buf[i : i + n], i + n
-        elif wt == 5:
-            v, i = buf[i : i + 4], i + 4
-        else:
-            raise PcDisplayError(f"protobuf: wire type {wt}")
-        if i > len(buf):
-            raise PcDisplayError("protobuf: truncated field")
-        out.setdefault(fno, []).append(v)
-    return out
-
-
-def _int(msg: Dict[int, List[object]], fno: int) -> int:
-    v = msg.get(fno, [0])[-1]
-    return v if isinstance(v, int) else 0
-
-
-def _float(msg: Dict[int, List[object]], fno: int) -> float:
-    v = msg.get(fno, [b""])[-1]
-    return struct.unpack("<f", v)[0] if isinstance(v, (bytes, bytearray)) and len(v) == 4 else 0.0
-
-
-def _str(msg: Dict[int, List[object]], fno: int) -> str:
-    v = msg.get(fno, [b""])[-1]
-    return bytes(v).decode("utf-8", "replace") if isinstance(v, (bytes, bytearray)) else ""
 
 
 # --------------------------------------------------------------------------- bridge records
@@ -221,7 +135,7 @@ class Message:
 
 def decode_envelope(env: bytes) -> Message:
     top = parse(env)
-    mid = _str(top, F_ID)
+    mid = get_str(top, F_ID)
     for fno, kind in (
         (F_INFO, "info"),
         (F_PONG, "pong"),
@@ -235,25 +149,23 @@ def decode_envelope(env: bytes) -> Message:
         raw = top[fno][-1]
         m = parse(raw if isinstance(raw, (bytes, bytearray)) else b"")
         if kind == "info":
-            return Message(kind, mid, Info(*(_int(m, i) for i in range(1, 7))))
+            return Message(kind, mid, Info(*(get_int(m, i) for i in range(1, 7))))
         if kind == "pong":
-            return Message(kind, mid, (_int(m, 1), _int(m, 2)))
+            return Message(kind, mid, (get_int(m, 1), get_int(m, 2)))
         if kind == "frame":
-            return Message(kind, mid, FrameStats(*(_int(m, i) for i in range(1, 8))))
+            return Message(kind, mid, FrameStats(*(get_int(m, i) for i in range(1, 8))))
         if kind == "pose":
-            return Message(
-                kind,
-                mid,
-                Pose(_float(m, 1), _float(m, 2), _float(m, 3), _int(m, 4), bool(_int(m, 5)), _int(m, 6)),
-            )
+            yaw, pitch, roll = (get_float(m, i) for i in (1, 2, 3))
+            pose = Pose(yaw, pitch, roll, get_int(m, 4), bool(get_int(m, 5)), get_int(m, 6))
+            return Message(kind, mid, pose)
         if kind == "log":
-            return Message(kind, mid, _str(m, 1))
-        return Message(kind, mid, _int(m, 2))
+            return Message(kind, mid, get_str(m, 1))
+        return Message(kind, mid, get_int(m, 2))
     return Message("unknown", mid, sorted(top))  # newer bridges may add messages: ignored
 
 
 class RecordReader:
-    """Joins the video interface's byte stream into envelopes."""
+    """Joins the stream's bytes into envelopes."""
 
     def __init__(self) -> None:
         self._buf = bytearray()
@@ -274,82 +186,14 @@ class RecordReader:
         return out
 
 
-# --------------------------------------------------------------------------- control link
-
-
-def link_frame(payload: bytes) -> bytes:
-    if len(payload) > LINK_PAYLOAD_MAX:
-        raise PcDisplayError("control link message too long")
-    return struct.pack("<BBHI", LINK_MAGIC, LINK_VERSION, 0, len(payload)) + payload
-
-
-def hello(client: str) -> bytes:
-    body = f_varint(1, ROLE_PC_APP) + f_varint(2, 1) + f_bytes(3, client.encode()[:63])
-    return link_frame(f_bytes(1, body, keep_empty=True))
-
-
-def launch(
-    req_id: int, entry: str, args: List[str], replace: bool = True, ready_timeout_ms: int = 10000
-) -> bytes:
-    body = f_bytes(1, entry.encode()) + b"".join(f_bytes(2, a.encode(), keep_empty=True) for a in args)
-    body += f_varint(3, replace) + f_varint(4, ready_timeout_ms)
-    return link_frame(f_bytes(2, f_varint(1, req_id) + f_bytes(2, body, keep_empty=True), keep_empty=True))
-
-
-def parse_link_frame(data: bytes) -> Optional[bytes]:
-    """The payload of one control link frame, or None for a frame to drop."""
-    if len(data) < 8:
-        return None
-    magic, ver, flags, n = struct.unpack("<BBHI", data[:8])
-    if magic != LINK_MAGIC or ver != LINK_VERSION or flags or len(data) < 8 + n:
-        return None
-    return data[8 : 8 + n]
-
-
-@dataclass
-class LinkReply:
-    kind: str  # "welcome" | "response" | "event"
-    req_id: int = 0
-    code: int = 0
-    message: str = ""
-    pid: int = 0
-    ready: bool = False
-    version: str = ""
-
-
-def decode_server_message(payload: bytes) -> LinkReply:
-    top = parse(payload)
-    if 1 in top:
-        w = parse(top[1][-1])  # type: ignore[arg-type]
-        return LinkReply("welcome", version=_str(w, 2))
-    if 2 in top:
-        r = parse(top[2][-1])  # type: ignore[arg-type]
-        launched = parse(r[4][-1]) if 4 in r else {}  # type: ignore[arg-type]
-        return LinkReply(
-            "response", _int(r, 1), _int(r, 2), _str(r, 3), _int(launched, 1), bool(_int(launched, 2))
-        )
-    return LinkReply("event")
-
-
-# --------------------------------------------------------------------------- transports
-
-
-class Pipe(Protocol):
-    """One claimed USB interface: bulk OUT and IN."""
-
-    max_packet: int
-
-    def write(self, data: bytes, timeout_ms: int) -> None: ...
-
-    def read(self, size: int, timeout_ms: int) -> bytes: ...  # b"" on timeout
-
-    def close(self) -> None: ...
+# --------------------------------------------------------------------------- USB
 
 
 class UsbPipe:
-    """A goggles interface matched by class/subclass/protocol, endpoints by direction (pyusb)."""
+    """The goggles' lowest free link interface, endpoints by direction (pyusb). The two are
+    identical: one is the ROTORLINK app's or another program's while that is connected."""
 
-    def __init__(self, protocol: int, serial: Optional[str] = None) -> None:
+    def __init__(self, serial: Optional[str] = None) -> None:
         try:
             import usb.core
             import usb.util
@@ -363,45 +207,45 @@ class UsbPipe:
         ]
         if not devs:
             raise PcDisplayError("no goggles on USB")
+        busy: Optional[Exception] = None
         for dev in devs:
             for intf in dev.get_active_configuration():
-                if (intf.bInterfaceClass, intf.bInterfaceSubClass, intf.bInterfaceProtocol) == (
+                if (intf.bInterfaceClass, intf.bInterfaceSubClass, intf.bInterfaceProtocol) != (
                     USB_CLASS,
                     USB_SUBCLASS,
-                    protocol,
+                    USB_LINK_PROTOCOL,
                 ):
-                    self._dev, self._num = dev, intf.bInterfaceNumber
-                    out = usb.util.find_descriptor(
-                        intf,
-                        custom_match=lambda e: (
-                            usb.util.endpoint_direction(e.bEndpointAddress) == usb.util.ENDPOINT_OUT
-                        ),
-                    )
-                    inn = usb.util.find_descriptor(
-                        intf,
-                        custom_match=lambda e: (
-                            usb.util.endpoint_direction(e.bEndpointAddress) == usb.util.ENDPOINT_IN
-                        ),
-                    )
-                    if out is None or inn is None:
-                        raise PcDisplayError("goggles interface without bulk endpoints")
-                    self._out, self._in = out, inn
-                    self.max_packet = int(out.wMaxPacketSize) or 512
-                    try:
-                        usb.util.claim_interface(dev, self._num)
-                    except usb.core.USBError as e:
-                        raise PcDisplayError(
-                            f"the goggles' interface {self._num} is in use ({e}): "
-                            "close the ROTORLINK app, eyepiece-pc or Screen Cast"
-                        ) from e
-                    return
+                    continue
+                out, inn = (self._endpoint(intf, d) for d in (usb.util.ENDPOINT_OUT, usb.util.ENDPOINT_IN))
+                if out is None or inn is None:
+                    raise PcDisplayError("goggles interface without bulk endpoints")
+                try:
+                    usb.util.claim_interface(dev, intf.bInterfaceNumber)
+                except usb.core.USBError as e:
+                    busy = e
+                    continue
+                self._dev, self._num, self._out, self._in = dev, intf.bInterfaceNumber, out, inn
+                self._max_packet = int(out.wMaxPacketSize) or 512
+                return
+        if busy is not None:
+            raise PcDisplayError(
+                f"the goggles' link interfaces are in use ({busy}): close the ROTORLINK app or eyepiece-pc"
+            ) from busy
         raise PcDisplayError(
-            "the goggles are not in ROTORLINK's USB mode (no PC Display interfaces): "
-            "install ROTORLINK with the app, start the mods, reconnect"
+            "the goggles are not in ROTORLINK's USB mode (no link interface): "
+            "install or update ROTORLINK with the app, start the mods, reconnect"
+        )
+
+    def _endpoint(self, intf, direction: int):
+        util = self._usb.util
+        return util.find_descriptor(
+            intf, custom_match=lambda e: util.endpoint_direction(e.bEndpointAddress) == direction
         )
 
     def write(self, data: bytes, timeout_ms: int) -> None:
         self._out.write(data, timeout_ms)
+        if len(data) % self._max_packet == 0:
+            self._out.write(b"", timeout_ms)  # the transfer ends with a zero-length packet
 
     def read(self, size: int, timeout_ms: int) -> bytes:
         try:
@@ -421,57 +265,6 @@ def _serial(dev) -> Optional[str]:
         return dev.serial_number
     except Exception:  # noqa: BLE001
         return None
-
-
-def launch_bridge(
-    pipe: Pipe,
-    client: str,
-    entry: str = "pcdisplay",
-    args: Optional[List[str]] = None,
-    ready_timeout_ms: int = 10000,
-) -> LinkReply:
-    """Hello, then Launch on the control link; returns the Launched response."""
-
-    def send(frame: bytes) -> None:
-        pipe.write(frame, 2000)
-        if len(frame) % pipe.max_packet == 0:
-            pipe.write(b"", 2000)  # the transfer ends with a zero-length packet
-
-    def receive(deadline: float) -> Optional[LinkReply]:
-        buf = b""
-        while time.monotonic() < deadline:
-            chunk = pipe.read(LINK_PAYLOAD_MAX + 8, 200)
-            if not chunk:
-                continue
-            buf += chunk
-            if len(buf) >= 8 and len(buf) >= 8 + struct.unpack("<I", buf[4:8])[0]:
-                payload = parse_link_frame(buf)
-                buf = b""
-                if payload is not None:
-                    return decode_server_message(payload)
-        return None
-
-    send(hello(client))
-    deadline = time.monotonic() + 2.0
-    while True:  # replies to an earlier client may still be queued: skip to Welcome
-        reply = receive(deadline)
-        if reply is None:
-            raise PcDisplayError("the control link did not answer (is ROTORLINK running on the goggles?)")
-        if reply.kind == "welcome":
-            break
-    send(launch(1, entry, args if args is not None else ["-1"], True, ready_timeout_ms))
-    deadline = time.monotonic() + ready_timeout_ms / 1000 + 6
-    while True:
-        reply = receive(deadline)
-        if reply is None:
-            raise PcDisplayError("PC Display did not start in time")
-        if reply.kind == "response" and reply.req_id == 1:
-            if reply.code:
-                raise PcDisplayError(
-                    f"PC Display did not start: {LINK_CODES.get(reply.code, reply.code)} "
-                    f"{reply.message}".strip()
-                )
-            return reply
 
 
 # --------------------------------------------------------------------------- session
@@ -496,7 +289,7 @@ class _State:
 
 
 class PcDisplaySession:
-    """One stream to a running bridge over a claimed video interface."""
+    """One session with a running bridge, over its stream."""
 
     def __init__(
         self,
@@ -519,9 +312,6 @@ class PcDisplaySession:
 
     # handshake -----------------------------------------------------------
     def open(self, headtracking: bool = True, info_timeout: float = 5.0) -> Info:
-        end = time.monotonic() + 0.5  # bytes of a previous session would break the framing
-        while time.monotonic() < end and self.pipe.read(MAX_RECORD, 50):
-            pass
         self._write(ping(self.clock()))  # the bridge waits for the PC's first bytes
         self._reader = threading.Thread(target=self._read_loop, name="pcdisplay-read", daemon=True)
         self._reader.start()
@@ -582,8 +372,6 @@ class PcDisplaySession:
         with self._wlock:
             try:
                 self.pipe.write(data, 2000)
-                if len(data) % self.pipe.max_packet == 0:
-                    self.pipe.write(b"", 2000)  # ends the transfer: the bridge reads 64 KiB at a time
             except Exception as e:  # noqa: BLE001 - any transport error ends the session
                 self._end(f"USB write failed: {e}")
                 raise PcDisplayError(f"USB write failed: {e}") from e
@@ -676,18 +464,20 @@ def connect(
     callbacks: Optional[Callbacks] = None,
     headtracking: bool = True,
     serial: Optional[str] = None,
-) -> "tuple[PcDisplaySession, UsbPipe]":
-    """Claim the video interface, start the bridge over control 1, and open a session."""
-    video_pipe = UsbPipe(PROTO_VIDEO, serial)  # first, so a second client stops at "in use"
+) -> "tuple[PcDisplaySession, Pipe]":
+    """Start the bridge over the control link, connect to it, and open a session. The second
+    value is the bridge's stream: closing it ends the connection and frees the interface."""
+    link = Link(UsbPipe(serial))
     try:
-        ctl = UsbPipe(PROTO_CONTROL1, serial)
-        try:
-            launch_bridge(ctl, client)
-        finally:
-            ctl.close()
-        session = PcDisplaySession(video_pipe, codec, callbacks)
+        link.hello(client)
+        # -1: this bridge ends with its one client. By pid: not an older one still listening
+        stream = link.open_stream(ENTRY, link.launch(ENTRY, ["-1"]))
+        session = PcDisplaySession(stream, codec, callbacks)
         session.open(headtracking=headtracking)
-        return session, video_pipe
+        return session, stream
+    except LinkError as e:
+        link.close()
+        raise PcDisplayError(str(e)) from e
     except BaseException:
-        video_pipe.close()
+        link.close()
         raise

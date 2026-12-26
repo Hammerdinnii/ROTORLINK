@@ -134,7 +134,7 @@ class DumlDevice:
     tags: dict
 
 
-#: The interface subclass of ROTORLINK's USB mode (control 0, control 1, video: contract/device.json usb).
+#: The interface subclass of ROTORLINK's USB mode (the two link interfaces: contract/device.json usb).
 ROTORLINK_SUBCLASS = 0x54
 
 

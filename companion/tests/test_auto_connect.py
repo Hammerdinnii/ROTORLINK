@@ -71,7 +71,7 @@ class _FakeStreamer:
 
 
 def _rld_starts(adb):
-    return [c for c in adb.cmds if "rld start --detach" in c]
+    return [r for r in adb.requests if r == "start"]
 
 
 def test_auto_connect_is_off_by_default(tmp_path, monkeypatch):
@@ -93,7 +93,6 @@ def test_auto_rearm_starts_the_mods_once_per_plug_in(tmp_path, monkeypatch):
 
     assert ac.on_state(_connected(), async_run=False) is True
     assert adb.session_running and len(_rld_starts(adb)) == 1
-    assert all(c.startswith("runcon u:r:dji_services:s0 ") for c in _rld_starts(adb))
     assert not any("remount" in c for c in adb.cmds)
 
     # stopped while still plugged in: not started again behind the pilot's back

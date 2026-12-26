@@ -4,7 +4,8 @@ Every adb call in OPENDJ goes through :class:`Adb`. That keeps three things in
 one place: how adb is located, how commands are targeted at one serial, and the
 small set of operations the deploy/stream code is allowed to use. The deploy
 code depends only on this class's public interface
-(``shell``/``exec_out``/``push``/``forward``/``devices``/``product_of``/``online``),
+(``shell``/``exec_out``/``push``/``forward``/``connect_server``/``devices``/
+``product_of``/``online``),
 so tests drive the whole install flow against a drop-in fake with no hardware.
 
 The ``find_goggles`` gate implements **device-safety rule 1** on the adb side:
@@ -16,9 +17,14 @@ Ported/cleaned from Shramko Goggles Link ``orchestrator/deploy_goggles3.py``
 from __future__ import annotations
 
 import os
+import queue
+import select
 import shlex
 import shutil
+import socket
 import subprocess
+import threading
+import time
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
@@ -63,6 +69,37 @@ def find_adb(explicit: Optional[str] = None) -> str:
         if c and Path(c).is_file():
             return c
     raise ToolNotFound("adb")
+
+
+class ServerNotReady(RuntimeError):
+    """A server started on the goggles ended, or did not say it was ready; ``output`` is what it said."""
+
+    def __init__(self, message: str, output: str = "") -> None:
+        super().__init__(f"{message}: {output}" if output else message)
+        self.output = output
+
+
+class ServerPipe:
+    """Bytes to and from a server on the goggles (:meth:`Adb.connect_server`)."""
+
+    def __init__(self, sock: socket.socket, on_close: Callable[[], None]) -> None:
+        self._sock, self._on_close = sock, on_close
+
+    def write(self, data: bytes, timeout_ms: int) -> None:
+        self._sock.settimeout(timeout_ms / 1000)
+        self._sock.sendall(data)
+
+    def read(self, size: int, timeout_ms: int) -> bytes:
+        if not select.select([self._sock], [], [], timeout_ms / 1000)[0]:
+            return b""
+        data = self._sock.recv(size)
+        if not data:
+            raise ConnectionError("the goggles' server closed the connection")
+        return data
+
+    def close(self) -> None:
+        self._sock.close()
+        self._on_close()
 
 
 class Adb:
@@ -123,6 +160,73 @@ class Adb:
 
     def remove_forward(self, port: int) -> None:
         self._run(["forward", "--remove", f"tcp:{port}"])
+
+    def connect_server(self, cmd: str, ready: str, name: str, timeout: float = 15.0) -> ServerPipe:
+        """Run ``cmd`` on the goggles until it prints the line ``ready``, then connect to its
+        abstract socket ``name``. The server lives as long as the pipe: it ends with its stdin.
+
+        The bytes go through ``adb forward``, not the shell's stdio, which Windows' adb.exe
+        translates as text.
+        """
+        shell = subprocess.Popen([self.adb] + self._target() + ["shell", "-T", cmd], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **TEXT, **no_window())
+
+        def stop() -> None:
+            try:
+                shell.stdin.close()
+            except OSError:
+                pass
+            try:
+                shell.wait(1)
+            except subprocess.TimeoutExpired:
+                shell.kill()
+                shell.wait()
+
+        try:
+            self._wait_line(shell, ready, timeout)
+            r = self._run(["forward", "tcp:0", f"localabstract:{name}"])
+            if r.returncode != 0 or not (r.stdout or "").strip().isdigit():
+                raise RuntimeError(f"adb forward failed: {(r.stderr or r.stdout or '').strip()}")
+        except BaseException:
+            stop()
+            raise
+        port = int(r.stdout)
+
+        def close() -> None:
+            stop()
+            self.remove_forward(port)
+
+        try:
+            sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except BaseException:
+            close()
+            raise
+        return ServerPipe(sock, close)
+
+    @staticmethod
+    def _wait_line(proc: subprocess.Popen, ready: str, timeout: float) -> None:
+        lines: "queue.Queue[Optional[str]]" = queue.Queue()
+
+        def pump() -> None:                       # a pipe has no read with a timeout on Windows
+            for line in proc.stdout:
+                lines.put(line.rstrip("\r\n"))
+            lines.put(None)
+
+        threading.Thread(target=pump, name="adb-server", daemon=True).start()
+        said: List[str] = []
+        end = time.monotonic() + timeout
+        while True:
+            try:
+                line = lines.get(timeout=max(0.0, end - time.monotonic()))
+            except queue.Empty:
+                raise ServerNotReady("the goggles' server was not ready in time",
+                                     "\n".join(said)[-400:]) from None
+            if line == ready:
+                return
+            if line is None:
+                raise ServerNotReady("the goggles' server ended before it was ready", "\n".join(said)[-400:])
+            said.append(line)
 
     # -- discovery ----------------------------------------------------------
     def devices(self) -> List[Tuple[str, str]]:

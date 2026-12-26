@@ -11,13 +11,11 @@ VENDOR_ROOT = "/vendor/rotorlink"
 CURRENT = "/vendor/rotorlink/current"
 BOOT_RC = "/vendor/rotorlink/boot.rc"
 DATA_ROOT = "/data/rotorlink"
-RUN = "/data/rotorlink/run"
 LEGACY_NATARTOS = "/vendor/natartos"
 
 RLD = f"{CURRENT}/bin/rld"
-RELOAD_REQ = f"{RUN}/reload.req"
-#: init.session_domain: ``su`` may ``runcon`` into it only while SELinux is permissive
-SESSION_DOMAIN = "u:r:dji_services:s0"
+#: core.link: serves the control protocol, also to a host over adb (``--socket``)
+LINK = f"{CURRENT}/core/bin/rotorlink_link"
 
 #: firmware.json: tried on every firmware; the enforce byte is written only where the
 #: 32-bit word matches a signature
@@ -27,5 +25,5 @@ SELINUX_SIGNATURE = ("0x01000100", "0x01000000")
 #: ro.dji.build.version → formal firmware version (firmware.json ``build``)
 FIRMWARE_BUILDS = {"10.00.67.17": "01.00.1600"}
 
-#: The base path the web app is built for (``./rl web --build --base=/ROTORLINK``).
+#: The base path the web app is built for (``pnpm rl web --build --base=/ROTORLINK``).
 WEB_BASE = "/ROTORLINK"

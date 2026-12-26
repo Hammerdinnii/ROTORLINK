@@ -71,7 +71,7 @@ function renderStartup(su, st) {
       : "Connect the goggles to see the mods they run.");
   $("#appBtn").disabled = !su.web_app;
   $("#appBtn").title = su.web_app ? "Install, update and remove mods in the ROTORLINK app, served by this PC"
-    : "The web app is not built: ./rl web --build --base=/ROTORLINK";
+    : "The web app is not built: pnpm rl web --build --base=/ROTORLINK";
   const running = !!(r && r.session !== "stopped");
   $("#sessionStartBtn").classList.toggle("hidden", running);
   $("#sessionStopBtn").classList.toggle("hidden", !running);

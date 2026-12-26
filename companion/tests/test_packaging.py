@@ -64,7 +64,7 @@ def test_doctor_reports_what_it_found(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(webapp, "candidates", lambda: [tmp_path / "no-web-build"])
     assert main(["doctor"]) == 0                        # USB/GUI/web app optional without --strict
     out = capsys.readouterr().out
-    assert "from source" in out and "web app" in out and "./rl web --build --base=/ROTORLINK" in out
+    assert "from source" in out and "web app" in out and "pnpm rl web --build --base=/ROTORLINK" in out
     assert out.count("ok ") >= 2
     assert main(["doctor", "--strict"]) == 1            # --strict needs the web app
 

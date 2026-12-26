@@ -3,8 +3,8 @@
 Two transports carry the access units:
 
 - ``usb`` (what the app uses): ROTORLINK's PC Display bridge on the goggles,
-  started over the USB control link and fed over its video interface
-  (:mod:`opendj.media.pcdisplay`). No adb.
+  started and fed over the USB control link (:mod:`opendj.media.pcdisplay`).
+  No adb.
 - ``tcp``: the Eyepiece (EP) socket of :mod:`opendj.media.ep_protocol`, which
   only :class:`FakeReceiver` speaks now (``opendj stream --test`` and tests).
 
@@ -263,7 +263,7 @@ class Streamer:
         self._threads: List[threading.Thread] = []
         self.receiver_info: Optional[dict] = None   # the receiver's EP_INFO, if it sent one
         self._session: Optional[pcd.PcDisplaySession] = None   # transport "usb"
-        self._pipe = None                                      # its claimed video interface
+        self._pipe = None                                      # the bridge's stream
         self._last_rekey = 0.0
 
     # -- logging helper -----------------------------------------------------
@@ -329,7 +329,7 @@ class Streamer:
                 headtracking=bool(self.opentrack_port), serial=self.usb_serial)
         except pcd.PcDisplayError as exc:
             raise StreamError(f"Could not start PC Display on the goggles: {exc}",
-                              hint="Install ROTORLINK with the app (Open the ROTORLINK app), "
+                              hint="Install or update ROTORLINK with the app (Open the ROTORLINK app), "
                                    "start the mods, and connect the goggles over USB.") from exc
         info = self._session.state.info
         if info is not None:

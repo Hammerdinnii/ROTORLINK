@@ -5,7 +5,7 @@ import json
 import time
 
 import pytest
-from fake_adb import RLD, RUNCON, FakeAdb
+from fake_adb import FakeAdb
 
 from opendj.__main__ import build_parser, main
 from opendj.device.detect import DeviceState
@@ -44,11 +44,10 @@ def test_status_start_stop_and_restart(goggles, capsys):
 
     assert main(["start"]) == 0
     assert "session healthy" in capsys.readouterr().out
-    assert f"{RUNCON}{RLD} start --detach 2>&1" in goggles.cmds and goggles.session_running
+    assert goggles.session_running
     assert main(["restart"]) == 0
-    assert "echo host > '/data/rotorlink/run/reload.req'" in goggles.cmds
     assert main(["stop"]) == 0
-    assert not goggles.session_running
+    assert not goggles.session_running and goggles.requests == ["start", "reload", "stop"]
     capsys.readouterr()
 
     assert main(["status"]) == 0

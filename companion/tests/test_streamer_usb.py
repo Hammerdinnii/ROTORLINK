@@ -9,6 +9,7 @@ from pcdisplay_fakes import FakeBridge
 
 from opendj.media import pcdisplay as pd
 from opendj.media import streamer as st
+from opendj.platform.link import varint
 
 # argv: count, gap_s, linger_s; a key frame every 10 units
 CHILD = r"""
@@ -85,7 +86,7 @@ def test_head_tracking_starts_with_opentrack_and_pose_keeps_the_bridge_sign(rig)
     bridge = rig["bridge"]
     try:
         assert ("control", (pd.OP_HEADTRACK, True)) in bridge.got
-        f32 = lambda n, v: pd.varint((n << 3) | 5) + struct.pack("<f", v)  # noqa: E731
+        f32 = lambda n, v: varint((n << 3) | 5) + struct.pack("<f", v)  # noqa: E731
         bridge.push(pd.envelope(pd.F_POSE, f32(1, 12.5) + f32(2, -3.0) + f32(3, 1.0)
                                 + pd.f_varint(4, 77) + pd.f_varint(5, 1)))
         assert _wait(lambda: s.pose.latest is not None)
