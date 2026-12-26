@@ -24,6 +24,6 @@
     { "label": "Screen Recorder", "subtitle": "Record what the goggles show, aircraft or not", "page_label": "Record the screen",
       "run": "screenrec", "args": [], "priority": 100, "kind": "toggle", "state": "screenrec/state" }
   ],
-  "home": { "glyph": "display", "idle": "Off", "hint": "Mods → Screen Recorder records the screen" },
+  "home": { "glyph": "display", "idle": "Off", "hint": "Switch it on under Mods" },
   "page": { "status": true, "hint": "Switch it on above; the same switch stops it" }
 }

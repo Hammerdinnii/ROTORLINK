@@ -1,7 +1,7 @@
 <script lang="ts">
-  // PC Display panel: stream this computer's screen to the goggles (WebCodecs
-  // H.264/H.265 → the bridge on the USB video interface, started through the control link),
-  // optional head tracking. No ADB involved.
+  // PC Display panel: stream this computer's screen to the goggles (the app captures it; WebCodecs
+  // H.264/H.265 → the bridge over a link stream, started through the control link),
+  // optional head tracking.
   import { onDestroy } from "svelte";
   import type { PanelCapture, PanelClient } from "#rl/panel";
   import { describe, refusal, type AccelPref, type CodecPref, type Selection } from "./encoder.ts";
@@ -50,13 +50,12 @@
 
   async function start() {
     note = ""; starting = true;
-    let share: PanelCapture | null = null;
+    let shared: PanelCapture | null = null;
     try {
-      // the app asks for the screen: this panel's sandbox may not (Chromium: "Invalid security origin")
-      share = await client.capture.open({ fps, width: W, height: H });
+      shared = await client.capture.start({ fps, width: W, height: H });
       lifetime.signal.throwIfAborted();
       handle = await startStream({
-        client, capture: share, signal: lifetime.signal, fps, bitrate: mbps * 1e6, codec, accel, headTracking: head,
+        client, capture: shared, signal: lifetime.signal, fps, bitrate: mbps * 1e6, codec, accel, headTracking: head,
         onEncoder: (e) => (running = e),
         onStatus: (s) => (stats = s),
         onPose: (p) => pose?.set(p.yaw, p.pitch, p.roll),
@@ -64,7 +63,7 @@
         onStop: (r) => { note = `stopped: ${r}`; handle = null; stats = null; running = null; pose?.reset(); },
       });
     } catch (e) {
-      share?.close().catch(() => {});
+      void shared?.stop().catch(() => {});
       note = e instanceof Error ? e.message : String(e);
       handle = null; running = null;
     } finally {

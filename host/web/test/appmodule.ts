@@ -8,20 +8,17 @@ import ts from "typescript";
 
 type AppModule = typeof import("../src/lib/app.svelte.ts");
 
-/** `connectControl`: source that replaces the one of `#core/link.ts`; `marketplace`: a build with a mod proxy. */
-export function appModule(t: TestContext, opts: { marketplace?: boolean; connectControl?: string } = {}): () => Promise<AppModule> {
+/** `marketplace`: a build with a mod proxy. */
+export function appModule(t: TestContext, opts: { marketplace?: boolean } = {}): () => Promise<AppModule> {
   const appUrl = new URL(`../src/lib/app.svelte.ts?marketplace=${!!opts.marketplace}`, import.meta.url);
-  const linkUrl = new URL("../../core/src/link.ts", import.meta.url);
   const moduleUrl = (source: string) => ({ url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true });
   const hook = registerHooks({
     resolve(specifier, context, next) {
       if (context.parentURL === appUrl.href) {
         if (specifier === "$app/paths") return moduleUrl("export const asset = (p) => p;");
-        if (specifier === "./site.ts") return moduleUrl(`export const SOURCE = "official", BUNDLE_PATH = "", BUNDLE_SHA256 = null, MARKETPLACE = ${!!opts.marketplace}, PREVIEW_PR = undefined;`);
+        if (specifier === "./site.ts") return moduleUrl(`export const SOURCE = "official", BUNDLES = {}, MARKETPLACE = ${!!opts.marketplace}, PREVIEW_PR = undefined;`);
         if (specifier === "./update.svelte.ts") return moduleUrl('export const BUSY_LOCK = "test";');
         if (specifier === "./connection.svelte.ts") return moduleUrl("export const connection = {};");
-        if (specifier === "#core/link.ts" && opts.connectControl) return moduleUrl(`export * from ${JSON.stringify(linkUrl.href)};
-          export const connectControl = ${opts.connectControl};`);
       }
       return next(specifier, context);
     },

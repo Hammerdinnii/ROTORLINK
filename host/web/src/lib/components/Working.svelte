@@ -7,6 +7,7 @@
   import { app } from "#web/app.svelte.ts";
   import { STEPS, estimate, formatRemaining } from "#web/progress.ts";
   import Icon from "./Icon.svelte";
+  import ReportButtons from "./ReportButtons.svelte";
 
   /** compact: in the overview (restart, applying settings); slim: a small box while the final
    *  health check of an install runs behind the overview */
@@ -23,6 +24,8 @@
   const steps = $derived(tl ? STEPS.filter((s) => tl.steps.includes(s.key)) : []);
   const left = $derived(formatRemaining(est?.remainingS ?? null));
   let showLog = $state(false);
+  /** the write warning sits in the line that is always there: the card keeps its height */
+  const WRITE_WARN = "Do not unplug them or switch them off until this step ends.";
   const verb = $derived(({ try: "Trying", update: "Updating", downgrade: "Downgrading", install: "Installing", restart: "Restarting", save: "Applying" } as const)[app.op?.kind ?? "install"]);
 
   // a press on a control this operation disabled (app.nudges): the progress and its time left
@@ -53,8 +56,20 @@
     <div class="stack tight">
       <span class="eyebrow">{verb}</span>
       <h2>{app.op?.title ?? app.busy ?? "Working"}…</h2>
-      {#if !compact}<p class="muted small">Keep the goggles plugged in. Their screen goes dark for a moment while the menu restarts.</p>{/if}
+      {#if !compact}
+        <!-- the one dangerous write, in the line the caution always has: nothing appears to
+             push the steps down (the compact card has no such line, so it gets a note) -->
+        <p class="small caution" class:warn={est.writing} role={est.writing ? "status" : undefined}>
+          {#if est.writing}<strong>Writing to the goggles now.</strong> {WRITE_WARN}{:else}<span class="muted">Keep the goggles plugged in. Their screen goes dark for a moment while the menu restarts.</span>{/if}
+        </p>
+      {/if}
     </div>
+    {#if est.writing && compact}
+      <p class="note warn small" role="status"><strong>Writing to the goggles now.</strong> {WRITE_WARN}</p>
+    {/if}
+    {#if est.slow}
+      <p class="note small" role="status">{est.slow}. It goes on by itself; the details below say what the goggles do.</p>
+    {/if}
 
     <div class="meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fraction * 100)} aria-label="Progress">
       <span class="pct">{Math.round(fraction * 100)}<small>%</small></span>
@@ -85,8 +100,9 @@
       {/each}
     </ol>
     {#if !compact}
-      <div>
+      <div class="row">
         <button class="link small" onclick={() => (showLog = !showLog)} aria-expanded={showLog}>{showLog ? "Hide" : "Show"} details</button>
+        <ReportButtons />
       </div>
       {#if showLog}<pre class="log">{app.lines.slice(-30).join("\n")}</pre>{/if}
     {/if}
@@ -107,16 +123,19 @@
   .fill::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.5), transparent); transform: translateX(-100%); animation: run 1.6s ease-in-out infinite; }
   @keyframes run { to { transform: translateX(100%); } }
   /* the steps hang on one line: a disc each, green when done, the rotor in the current one */
-  .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; position: relative; }
+  /* inline: the caution line changes its words and colour, never the layout */
+  .caution { margin: 0; }
+  .caution.warn { color: var(--warn); }
+  .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; min-width: 0; position: relative; }
   .steps::before { content: ""; position: absolute; left: 13px; top: 18px; bottom: 18px; width: 2px; border-radius: 1px; background: var(--line); }
-  .steps li { display: flex; gap: 14px; align-items: flex-start; padding: 7px 0; color: var(--muted); }
+  .steps li { display: flex; min-width: 0; gap: 14px; align-items: flex-start; padding: 7px 0; color: var(--muted); }
   .mark { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--line-strong); display: inline-grid; place-items: center; flex: none; background: var(--surface); position: relative; z-index: 1; }
   .done { color: var(--ink); }
   .done .mark { background: var(--ok); border-color: var(--ok); color: var(--surface); }
   .now { color: var(--ink); font-weight: 650; }
   .now .mark { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); box-shadow: 0 0 0 5px var(--accent-soft); }
   .label { display: grid; gap: 4px; padding-top: 3px; min-width: 0; flex: 1; }
-  .detail { display: flex; align-items: center; gap: 10px; min-height: 1lh; font-weight: 450; font-size: 13.5px; color: var(--muted); }
+  .detail { display: flex; align-items: center; gap: 10px; min-height: 1lh; min-width: 0; font-weight: 450; font-size: 13.5px; color: var(--muted); }
   .dtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .mini { display: block; flex: 1 0 60px; height: 6px; border-radius: var(--r-pill); background: var(--surface-2); overflow: hidden; max-width: 200px; }
   .mini span { display: block; height: 100%; background: var(--accent) var(--grad); border-radius: inherit; transition: width 0.3s; }

@@ -1,6 +1,6 @@
 # The platform (contract/, device/, mods/, host/): build and test on pushes to main and on pull
-# requests. The "bundle" artifact is what `./rl dev push --pr=<n>` and `./rl web` (without an NDK)
-# download; "site" is what `./rl web --pr=<n>` serves locally. Artifacts expire after 14 days.
+# requests. The "bundle" artifact is what `pnpm rl dev push --pr=<n>` and `pnpm rl web` (without an NDK)
+# download; "site" is what `pnpm rl web --pr=<n>` serves locally. Artifacts expire after 14 days.
 # The desktop Companion has its own workflow (build.yml).
 #
 # PR builds are versioned <version>-pr-<n>-<commit> (RL_VERSION_SUFFIX), the others, like local
@@ -23,6 +23,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # the release tags, for the protocol bump check
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -31,8 +33,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Generated TypeScript matches the schema and generator
         run: |
-          ./rl dev proto --ts-only
+          pnpm rl dev proto --ts-only
           git diff --exit-code host/core/src/gen
+      # client and server talk only with equal protocols: a schema changed since the last release
+      # needs a new one (fails here without the tags, never skips)
+      - name: The control schema changed only with a new protocol
+        run: pnpm rl dev proto --check-bump
       # the PR's head commit: the checkout is a merge commit; other builds get dev-<commit> by default
       - name: Version suffix of a pull request build
         if: github.event_name == 'pull_request'
@@ -43,12 +49,12 @@ jobs:
       - name: Typecheck (host)
         run: pnpm typecheck
       - name: Tests (rld state machine, install flow, planner, DUML)
-        run: ./rl dev test --native
+        run: pnpm rl dev test --native
       - name: Build device code, including experimental mods (compile check)
-        run: ./rl dev build --experimental
+        run: pnpm rl dev build --experimental
       # ROTORLINK has no mod marketplace: the published bundle carries its own mods
       - name: Build the bundle
-        run: ./rl dev build --no-cache
+        run: pnpm rl dev build --no-cache
       - name: Committed generated contract headers are current
         run: |
           git diff --exit-code device/sdk/rl_contract.h ':(glob)mods/*/gen/**'
@@ -59,7 +65,7 @@ jobs:
           npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.json --fail-on-warnings
           ../../node_modules/.bin/tsc -p src/service-worker/tsconfig.json
       - name: Build the static site (served under /ROTORLINK/ like GitHub Pages)
-        run: ./rl web --build --base=/ROTORLINK --bundle="$(ls out/rotorlink-*.zip)"
+        run: pnpm rl web --build --base=/ROTORLINK --bundle="$(ls out/rotorlink-*.zip)"
         env:
           VITE_RL_SOURCE: ${{ github.event_name == 'pull_request' && 'preview' || 'official' }}
           VITE_RL_PR: ${{ github.event.pull_request.number }}
@@ -94,7 +100,7 @@ jobs:
         if: steps.save-bundle.outcome == 'failure' || steps.save-site.outcome == 'failure'
         run: echo "::warning title=Bundle or site not saved::This run has no download for rl web --pr. The save step above says why, most likely a full Actions storage. The tests and builds passed."
   # the same tests in host/dev/Dockerfile's container, the way Windows and macOS developers run
-  # them (./rl dev test): keeps that image and the copy-and-install script working
+  # them (pnpm rl dev test): keeps that image and the copy-and-install script working
   container-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -107,4 +113,4 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Tests in the container
-        run: ./rl dev test --container
+        run: pnpm rl dev test --container

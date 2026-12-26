@@ -248,10 +248,10 @@ ANALOG row stays after DJI's rows, with a copy of the first aircraft tile that i
 ## Build and test
 
 ```sh
-./rl dev build --only=analog
+rl dev build --only=analog
 npx tsx --test mods/analog/test/*.test.ts      # rows, list, entry, service, picture, panel, antennas, gain
-./rl dev push --mods=analog                    # RAM install; a reboot undoes it
-./rl logs --mod=analog                         # expect "installed: ANALOG added to Select Aircraft"
+rl dev push --mods=analog                    # RAM install; a reboot undoes it
+rl logs --mod=analog                         # expect "installed: ANALOG added to Select Aircraft"
 ```
 
 On the goggles `bin/analog_view -f 5843` shows a channel and prints its statistics every 2 s (leave analog first);

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { REPO_URL, SOURCE_URL, VERSION } from "#web/site.ts";
+  import { BUNDLES, REPO_URL, SOURCE_URL, VERSION } from "#web/site.ts";
 </script>
 
 <svelte:head><title>ROTORLINK — about</title></svelte:head>
@@ -9,8 +9,8 @@
     <span class="eyebrow">About · {VERSION}</span>
     <h1>About ROTORLINK</h1>
     <p>
-      Mods for DJI Goggles 3: ROTORLINK installs small modules beside the stock software, starts
-      them, and puts the goggles back to stock whenever you ask.
+      Mods for DJI Goggles 3{#if BUNDLES.zv300} (and, experimentally, the Goggles N3){/if}: ROTORLINK installs small modules
+      beside the stock software, starts them, and puts the goggles back to stock whenever you ask.
     </p>
   </div>
 </header>

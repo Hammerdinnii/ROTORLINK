@@ -8,7 +8,8 @@ enum rl_ui_icon {
     RL_ICON_NONE, RL_ICON_HOME, RL_ICON_APPS, RL_ICON_SETTINGS, RL_ICON_SYSTEM, RL_ICON_WIFI,
     RL_ICON_CAST, RL_ICON_SIGNAL, RL_ICON_ROUTER, RL_ICON_DEVICES, RL_ICON_LOGS, RL_ICON_FAULT,
     RL_ICON_PERSON, RL_ICON_DISPLAY, RL_ICON_PICTURE, RL_ICON_REBOOT, RL_ICON_DISABLE,
-    RL_ICON_UNINSTALL, RL_ICON_BATTERY, RL_ICON_CHIP,
+    RL_ICON_UNINSTALL, RL_ICON_INFO, RL_ICON_CLOCK, RL_ICON_STORAGE, RL_ICON_TAG, RL_ICON_CPU,
+    RL_ICON_MEMORY, RL_ICON_THERMOMETER, RL_ICON_BATTERY, RL_ICON_FAN,
 };
 
 static inline int rl_ui_icon_named(const char *name) {
@@ -163,16 +164,42 @@ static inline unsigned icon_sample(int icon, int level, float x, float y) {
              PATH(6.5f, 6.5f, 6.5f, 18, 9, 20.5f, 15, 20.5f, 17.5f, 18, 17.5f, 6.5f) ||
              PATH(10.5f, 10.5f, 10.5f, 16.5f) || PATH(13.5f, 10.5f, 13.5f, 16.5f);
         break;
-    case RL_ICON_BATTERY:   /* - and + rather than bars, which would read as its charge */
-        on = CUT(2.5f, 6.5f, 19.5f, 17.5f, 1.5f) || BOX(20.5f, 10, 22.5f, 14) ||
-             BOX(5.5f, 11, 9, 13) || BOX(11, 11, 17, 13) || BOX(13, 9, 15, 15);
+    case RL_ICON_INFO:
+        on = ARC(12, 12, 9) || BOX(11, 10.5f, 13, 17) || BOX(11, 7, 13, 9);
         break;
-    case RL_ICON_CHIP: {
+    case RL_ICON_CLOCK:
+        on = ARC(12, 12, 9) || PATH(12, 7, 12, 12.5f, 15.5f, 12.5f);
+        break;
+    case RL_ICON_STORAGE:
+        on = CUT(3, 4, 21, 11, 1.5f) || CUT(3, 13, 21, 20, 1.5f) || BOX(15.5f, 6.5f, 17.5f, 8.5f) || BOX(15.5f, 15.5f, 17.5f, 17.5f);
+        break;
+    case RL_ICON_TAG:
+        on = PATH(4, 4, 12, 4, 20, 12, 12, 20, 4, 12, 4, 4) || BOX(7, 7, 9.5f, 9.5f);
+        break;
+    case RL_ICON_CPU: {
         float cx = icon_abs(x - 12), cy = icon_abs(y - 12);     /* pins: two on each side */
         on = CUT(6, 6, 18, 18, 1.5f) || SOLID(9.5f, 9.5f, 14.5f, 14.5f, 0, 0, 0, 0) ||
              (cx >= 2 && cx < 4 && cy >= 6 && cy < 10) || (cy >= 2 && cy < 4 && cx >= 6 && cx < 10);
         break;
     }
+    case RL_ICON_MEMORY:
+        on = CUT(3, 6, 21, 15, 1.5f) || BOX(6, 9, 8, 12) || BOX(11, 9, 13, 12) || BOX(16, 9, 18, 12) ||
+             BOX(6, 16, 8, 19) || BOX(11, 16, 13, 19) || BOX(16, 16, 18, 19);
+        break;
+    case RL_ICON_THERMOMETER:
+        on = PATH(8.5f, 13, 8.5f, 5, 10.5f, 3, 13.5f, 3, 15.5f, 5, 15.5f, 13, 17.5f, 15, 17.5f, 18.5f, 15, 21, 9, 21,
+                  6.5f, 18.5f, 6.5f, 15, 8.5f, 13) ||
+             BOX(11, 8, 13, 16) || SOLID(9.5f, 14.5f, 14.5f, 18.5f, 1.2f, 1.2f, 1.2f, 1.2f);
+        break;
+    case RL_ICON_BATTERY:   /* - and + rather than bars, which would read as its charge */
+        on = CUT(2.5f, 6.5f, 19.5f, 17.5f, 1.5f) || BOX(20.5f, 10, 22.5f, 14) ||
+             BOX(5.5f, 11, 9, 13) || BOX(11, 11, 17, 13) || BOX(13, 9, 15, 15);
+        break;
+    case RL_ICON_FAN:   /* four blades, each the one before it turned by 90 degrees */
+        on = ARC(12, 12, 9.5f) || BOX(11, 11, 13, 13) ||
+             SOLID(9, 5, 13, 10.5f, 2.5f, 0, 0, 0) || SOLID(13.5f, 9, 19, 13, 0, 2.5f, 0, 0) ||
+             SOLID(11, 13.5f, 15, 19, 0, 0, 2.5f, 0) || SOLID(5, 11, 10.5f, 15, 0, 0, 0, 2.5f);
+        break;
     default: break;
     }
 #undef ARC

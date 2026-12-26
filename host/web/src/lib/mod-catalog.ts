@@ -1,9 +1,9 @@
 import { authorNames, modMaturity, supportsFirmware, type Manifest, type ModMaturity } from "#core/mod/manifest.ts";
-import { device } from "#core/contract.ts";
+import { device, platformName } from "#core/contract.ts";
 import { compareModCounts, type KnownMod } from "#core/mod/proxy.ts";
-import type { ModSource } from "#core/mod/source.ts";
+import { modSource, type ModSource } from "#core/mod/source.ts";
 import type { InstalledMod } from "#core/mod/installed.ts";
-import { matchesTrust, type ModTrust, type TrustRole } from "#core/mod/trust.ts";
+import { isTrusted, matchesTrust, TRUST_POLICY, type ModTrust, type TrustRole } from "#core/mod/trust.ts";
 import { gt, prerelease, rcompare, satisfies, valid } from "semver";
 
 export type ListedMod =
@@ -15,15 +15,20 @@ export const LOCAL_VERSION = "local";
 
 export interface VersionOption { value: string; label: string; disabled?: boolean }
 
+/** The goggles models a release's archive is for. */
+const goggles = ({ manifest }: { manifest?: Manifest }): string =>
+  manifest?.schema === 3 ? Object.keys(manifest.platforms).map(platformName).join(", ") : "";
+
 /** Dropdown entries: the releases of one mod (newest first), then its local checkout. */
 export function versionOptions(
-  releases: (Pick<KnownMod, "tag" | "version" | "sha256"> & { yanked?: string })[],
+  releases: (Pick<KnownMod, "tag" | "version" | "sha256"> & { yanked?: string; manifest?: Manifest })[],
   isInstalled: (release: Pick<KnownMod, "tag" | "sha256">) => boolean, local?: { manifest?: Manifest },
 ): VersionOption[] {
   const latest = releases.find((mod) => mod.yanked === undefined && !prerelease(mod.version));
   const options = releases.map((mod): VersionOption => {
     const notes = [mod === latest ? "latest" : "", isInstalled(mod) ? "installed" : ""].filter(Boolean);
-    const variant = releases.filter((other) => other.tag === mod.tag).length > 1 ? ` · ${mod.sha256}` : "";
+    const variants = releases.filter((other) => other.tag === mod.tag).map(goggles);
+    const variant = variants.length < 2 ? "" : ` · ${goggles(mod) && new Set(variants).size === variants.length ? goggles(mod) : mod.sha256}`;
     return { value: modVariantKey(mod), label: `v${mod.version}${notes.length ? ` (${notes.join(", ")})` : ""}${variant}` };
   });
   if (local) options.push({ value: LOCAL_VERSION, label: local.manifest ? `v${local.manifest.version} (local)` : "Local checkout" });
@@ -48,16 +53,19 @@ export function availableUpdates(mod: InstalledMod, choices: KnownMod[]): KnownM
   return updates.filter((choice) => choice.version === updates[0].version);
 }
 
-/** Installed without a release source (an install from before the marketplace): it must be migrated or removed. */
-export const isLegacyMod = (mod: InstalledMod): boolean => !mod.release && !mod.local;
+/** Installed without a release (legacy, or incompatible with this ROTORLINK): replaced by a marketplace release, or removed. */
+export const needsReplacement = (mod: InstalledMod): boolean => !mod.release && !mod.local;
+
+/** Installed without a release source (an install from before the marketplace). */
+export const isLegacyMod = (mod: InstalledMod): boolean => needsReplacement(mod) && !mod.incompatible;
 
 export function marketplaceSelection(
   mod: KnownMod, selected: boolean, installed: InstalledMod[], requests: KnownMod[], removed: string[],
 ): { requests: KnownMod[]; removed: string[] } {
   const previous = installed.find((item) => item.id === mod.id);
   const next = requests.filter((item) => item.id !== mod.id);
-  // unselecting a mod that is installed from this source, locally, or as a legacy mod removes it
-  if (selected) return { requests: next, removed: previous && (isLegacyMod(previous) || !!previous.local || previous.release?.identity.source === mod.source.url)
+  // unselecting a mod that is installed from this source, locally, or without a release removes it
+  if (selected) return { requests: next, removed: previous && (needsReplacement(previous) || !!previous.local || previous.release?.identity.source === mod.source.url)
     ? [...new Set([...removed, mod.id])] : removed };
   return {
     requests: isInstalledRelease(mod, installed) ? next : [...next, mod],
@@ -65,11 +73,19 @@ export function marketplaceSelection(
   };
 }
 
+/** Installed as an alpha release from the same repository: its other alpha releases are offered too. */
+const isInstalledAlpha = (mod: KnownMod, installed: InstalledMod[]): boolean =>
+  installed.some(({ id, release }) => id === mod.id && !!release &&
+    release.identity.source === mod.source.url && modMaturity(release.manifest) === "alpha");
+
+/** `showAlpha` false leaves out alpha releases, except of mods installed as alpha. */
 export function catalogChoices<T extends KnownMod & { trusted: boolean }>(
   mods: T[], installed: InstalledMod[], allowUntrusted: boolean, platform: string, firmware: string, allowUnknown = false, sdk = device.sdk,
+  showAlpha = true,
 ): T[] {
   const permitted = mods.filter((mod) => allowUntrusted || mod.trusted);
-  const compatible = compatibleReleases(permitted, platform, firmware, allowUnknown, sdk);
+  const listed = showAlpha ? permitted : permitted.filter((mod) => modMaturity(mod.manifest) !== "alpha" || isInstalledAlpha(mod, installed));
+  const compatible = compatibleReleases(listed, platform, firmware, allowUnknown, sdk);
   const selected = new Set(compatible);
   return mods.filter((mod) => selected.has(mod) || permitted.includes(mod) && isInstalledRelease(mod, installed))
     .sort((a, b) => rcompare(a.version, b.version) || a.tag.localeCompare(b.tag));
@@ -122,6 +138,53 @@ export function isGitHubSource(source: ModSource | undefined, url: string | null
 
 type OneOrMany<T extends string> = T | "all" | readonly T[];
 
+/** A marketplace release that is not trusted: shown only with untrusted mods allowed, after the rest. */
+export const isUntrustedItem = (item: ListedMod): boolean =>
+  item.kind === "remote" && !!item.mod.trust && !isTrusted(item.mod.trust);
+
+type Listed = Pick<KnownMod, "source" | "id">;
+
+const orgOwned = (mod: Listed, org: string) => mod.source.owner.toLowerCase() === org.toLowerCase();
+
+/** The owner a card names under its title: the manifest's name and authors are the publisher's own claim, so a fork
+ *  can copy both. Only the organization's own mods need no label. */
+export const sourceLabel = (mod: Listed, org = TRUST_POLICY.org): string | null =>
+  orgOwned(mod, org) ? null : mod.source.owner;
+
+/** One release per mod ID, so that forks of a mod share a card: from the repository `preferred` names for the ID,
+ *  else the organization's, else the first listed. Keeps the order of the first release of each ID. */
+export function mergeRepositories<T extends Listed>(
+  mods: readonly T[], preferred: (id: string) => string | undefined, org = TRUST_POLICY.org,
+): T[] {
+  const merged = new Map<string, T>();
+  for (const mod of mods) {
+    const kept = merged.get(mod.id);
+    if (!kept) { merged.set(mod.id, mod); continue; }
+    const wanted = preferred(mod.id);
+    const rank = (item: T) => item.source.url === wanted ? 0 : orgOwned(item, org) ? 1 : 2;
+    if (rank(mod) < rank(kept)) merged.set(mod.id, mod);
+  }
+  return [...merged.values()];
+}
+
+/** Dropdown entries: every repository that lists this mod ID, the organization's first. */
+export function repositoryOptions(mods: readonly Listed[], id: string, org = TRUST_POLICY.org): VersionOption[] {
+  const sources = new Map<string, Listed>();
+  for (const mod of mods) if (mod.id === id) sources.set(mod.source.url, mod);
+  return [...sources.values()]
+    .sort((a, b) => Number(orgOwned(b, org)) - Number(orgOwned(a, org)) || a.source.url.localeCompare(b.source.url))
+    .map((mod) => ({ value: mod.source.url, label: `${mod.source.owner}/${mod.source.repo}` }));
+}
+
+/** The owner of the repository of an installed mod that this release, with the same ID but from another repository,
+ *  would replace. */
+export function replacedOwner(mod: Listed, installed: readonly InstalledMod[]): string | null {
+  const other = installed.find((item) => item.id === mod.id && item.release && item.release.identity.source !== mod.source.url);
+  if (!other?.release) return null;
+  try { return modSource(other.release.identity.source).owner; }
+  catch { return other.release.identity.source; }
+}
+
 /** The values a filter allows; null when it allows everything ("all", or nothing checked). */
 const allowed = <T extends string>(value: OneOrMany<T>): readonly T[] | null =>
   typeof value === "string" ? value === "all" ? null : [value as T] : value.length ? value : null;
@@ -132,6 +195,7 @@ export function filterMods(
   status: OneOrMany<ModMaturity>, sort: "name" | "stars" | "downloads" | "attestations" | "author",
   attested: "all" | "yes" | "no" = "all",
   trust: OneOrMany<TrustRole> = "all",
+  untrusted: (item: ListedMod) => boolean = isUntrustedItem,
 ): ListedMod[] {
   const origins = allowed(origin), statuses = allowed(status), trusts = allowed(trust);
   const terms = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -156,6 +220,8 @@ export function filterMods(
     ].filter((value): value is string => typeof value === "string").join(" ").toLocaleLowerCase();
     return terms.every((term) => text.includes(term));
   }).sort((a, b) => {
+    const group = Number(untrusted(a)) - Number(untrusted(b));
+    if (group) return group;
     if (sort === "attestations") {
       const order = compareModCounts(a.kind === "remote" ? a.mod.attestations : null, b.kind === "remote" ? b.mod.attestations : null);
       if (order) return order;

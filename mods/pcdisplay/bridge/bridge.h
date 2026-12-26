@@ -139,10 +139,6 @@ void dispout_stereo_off(void);
 void dispout_reset_stale_3d(void);
 int  hwdec_hal_init(void);
 
-/* the bridge protocol over ROTORLINK' video interface (FunctionFS endpoints held by
- * rl-usbd's function; the byte stream is the TCP stream's): device/lib/usbvideo */
-#include "rl_usbvideo.h"
-
 /* headtrack.c — head attitude from ROTORLINK's hub (core.hub, IMU provider, 100 Hz). A client
  * thread subscribes while head tracking is enabled; no DJI bus code in the bridge.         */
 typedef void (*pose_cb_t)(float yaw, float pitch, float roll);   /* degrees */

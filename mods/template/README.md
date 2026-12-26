@@ -5,9 +5,10 @@ Set `platforms` in `mod.json` to the DJI platforms the mod supports, each with a
 
 ```sh
 cp -r mods/template mods/my_mod        # then set "id" in mod.json and RL_MOD("my_mod")
-./rl dev build --experimental              # include tracked alpha mods
-./rl dev push my_mod                       # RAM install on the goggles, gone after a reboot
-./rl logs -f --mod my_mod
+pnpm rl dev build --experimental              # include tracked alpha mods
+pnpm rl dev check my_mod                      # static N3 compatibility check (manifest, sources)
+pnpm rl dev push my_mod                       # RAM install on the goggles, gone after a reboot
+pnpm rl logs -f --mod=my_mod
 ```
 
 Rules for code that runs inside `dji_glasses` are in [docs/mods.md](../../docs/mods.md).

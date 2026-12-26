@@ -16,13 +16,12 @@ export const SOURCE_URL: string | undefined = import.meta.env.VITE_RL_REPO || un
 /** the pull request a preview was built from */
 export const PREVIEW_URL: string | undefined = PREVIEW_PR && SOURCE_URL ? `${SOURCE_URL}/pull/${PREVIEW_PR}` : undefined;
 
-/** the mod bundle, relative to the base path (copied into static/ by `rl web` and CI) */
-export const BUNDLE_PATH = "bundle/rotorlink.zip";
 /** A mod marketplace (a mod proxy) this build was pointed at. Without one, which is ROTORLINK's
- *  default, the mods come in the site's own bundle and are installed with the classic screen. */
+ *  default, the mods come in the site's own bundles and are installed with the classic screen. */
 export const MARKETPLACE: boolean = !!import.meta.env?.VITE_RL_MOD_PROXY;
-/** sha256 of the bundle this build was made with; null when it was built without one */
-export const BUNDLE_SHA256: string | null = import.meta.env.VITE_RL_BUNDLE_SHA256 || null;
+/** the mod bundle for each platform, relative to the base path (copied into static/ by `rl web` and
+ *  CI), and the sha256 of the one this build was made with; "" when it was built without it */
+export const BUNDLES: Record<string, { path: string; sha256: string }> = JSON.parse(import.meta.env.VITE_RL_BUNDLES || "{}");
 
 /** the project's main site and GitHub home (linked, never embedded: no third-party requests) */
 export const SITE_URL = "https://rotorlink.dev";

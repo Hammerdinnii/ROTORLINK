@@ -2,14 +2,18 @@
   "schema": 2,
   "id": "core.link",
   "name": "Link",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "summary": "Serves the control interfaces of the ROTORLINK USB mode: status, settings, files and app starts for the web app and PC apps, without ADB.",
   "license": "AGPL-3.0-or-later",
   "build": {
     "bins": {
       "rotorlink_link": {
-        "src": ["link.c", "gen/rotorlink-control.pb.c", "../../runtime/common/rlc.c"],
-        "include": ["gen"],
+        "src": ["link.c", "conn.c", "streams.c", "shell.c", "changes.c", "events.c",
+          "gen/rotorlink-control.pb.c", "../../runtime/common/rlc.c",
+          "../../runtime/rld/state.c", "../../runtime/rld/index.c", "../../runtime/rld/plat.c",
+          "../../runtime/rld/tree.c", "../../runtime/rld/boot.c", "../../runtime/rld/usb.c",
+          "../../runtime/rld/selinux.c"],
+        "include": ["gen", "../../runtime/rld"],
         "use": ["nanopb"]
       }
     }

@@ -342,7 +342,7 @@ describe("hub under rld", () => {
     writeFileSync(join(st, "index"), lines.join("\n") + "\n");
     const env = { ...fakeEnv(dir), RL_RUN_ROOT: join(dir, "data/rotorlink/run") };
     const c = spawnSync(RLD, ["commit", "/data/rotorlink/stage"], { env, encoding: "utf8" });
-    assert.match(c.stdout, /"ok":true/, c.stdout + c.stderr);
+    assert.equal(c.status, 0, c.stdout + c.stderr);
     return { dir, env };
   }
 
@@ -363,7 +363,7 @@ describe("hub under rld", () => {
     const b = client(r, "b", "hold");
     await until(() => held(b) >= 50, 6000, "streaming from the new hub");
     assert.equal(mcu(r), "on");
-    assert.match(spawnSync(RLD, ["stop"], { env: r.env, encoding: "utf8" }).stdout, /"ok":true/);
+    assert.equal(spawnSync(RLD, ["stop"], { env: r.env, encoding: "utf8" }).status, 0);
     await exited(s);
     assert.equal(mcu(r), "off", "the session's end stopped the stream");
     assert.deepEqual([starts(r), stops(r)], [2, 2]);

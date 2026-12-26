@@ -4,7 +4,7 @@
   import { app, localModIds, localMods } from "#web/app.svelte.ts";
   import Icon from "#web/components/Icon.svelte";
   import ModCatalog from "#web/components/ModCatalog.svelte";
-  import { modIcon } from "#web/mod-icon.ts";
+  import { modIcon } from "#web/mod-icons.ts";
   import { isCore, modMaturity } from "#core/mod/manifest.ts";
   import { maturityLabel } from "#web/mod-catalog.ts";
   import { MARKETPLACE } from "#web/site.ts";

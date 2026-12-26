@@ -25,7 +25,8 @@ computer and keeps ROTORLINK's PC-side tools.
 > **Experimental software, not affiliated with, authorized, or endorsed by DJI.** ROTORLINK has
 > been installed and run on **one pair of Goggles 3**, firmware `01.00.1600`. The ROTORLINK menu
 > and the Screen Recorder work there; most other mods, and starting at power-on, have **no
-> recorded check** with this build. Goggles N3 is untested. Use at your own risk; read
+> recorded check** with this build. **Do not update the goggles to firmware `01.00.1700`**: it is
+> not supported yet. Goggles N3 is untested. Use at your own risk; read
 > [docs/safety.md](docs/safety.md) first: it lists what was and was not tried.
 
 ## What runs on the goggles
@@ -69,29 +70,29 @@ interface. The Companion's other tools (OSD font editing, PiP, recording) work a
 git clone https://github.com/Hammerdinnii/ROTORLINK
 cd ROTORLINK
 pnpm install
-./rl doctor     # this computer's tools and the goggles
-./rl adb        # turns on ADB over USB
-./rl install    # builds ROTORLINK and installs it with its default mods
+pnpm rl doctor     # this computer's tools and the goggles
+pnpm rl adb        # turns on ADB over USB
+pnpm rl install    # builds ROTORLINK and installs it with its default mods
 ```
 
-On Windows use `.\rl`. `./rl status`, `./rl logs -f` and `./rl uninstall` do what they say;
-`./rl --version` prints the version and the notices.
+`pnpm rl status`, `pnpm rl logs -f` and `pnpm rl uninstall` do what they say;
+`pnpm rl --version` prints the version and the notices.
 
 **Coming from ROTORLINK 0.4?** 0.4 pushed its own runtime from the Companion, and its start at
-power-on (if you turned it on) still launches it. Remove it before installing 0.5: the 0.5
+power-on (if you turned it on) still launches it. Remove it before installing a newer one: the
 Companion's *Remove 0.4 leftovers…* on the Goggles page, or `rotorlink legacy clean` (it lists
 what it would remove) and then `rotorlink legacy clean --yes`. Do not run an 0.4 Companion's
-*Uninstall* after installing 0.5: it deletes all of `/vendor/rotorlink`, 0.5 included.
+*Uninstall* after that: it deletes all of `/vendor/rotorlink`, the newer version included.
 
 ## Development
 
 ```sh
 pnpm install          # Node.js >= 24
-./rl doctor           # adb, Android NDK, gh
-./rl web              # build and start the app at http://localhost:5173/app/
-./rl dev push         # build and run the working tree from RAM on the goggles
-./rl logs -f          # device, bridge and kernel logs
-./rl dev test         # host test suite (rld safety, install flow, planner, DUML)
+pnpm rl doctor           # adb, Android NDK, gh
+pnpm rl web              # build and start the app at http://localhost:5173/app/
+pnpm rl dev push         # build and run the working tree from RAM on the goggles
+pnpm rl logs -f          # device, bridge and kernel logs
+pnpm rl dev test         # host test suite (rld safety, install flow, planner, DUML)
 cd companion && python -m pytest -q   # the desktop Companion
 ```
 
@@ -109,7 +110,7 @@ device/runtime/  rld (launcher, supervisor, installer), preload loader, init .rc
 device/core/     core.display, core.menu, core.settings, core.hub, core.link
 mods/            the mods ROTORLINK ships
 host/core/       TypeScript core shared by the web app and the CLI
-host/cli/        the ./rl CLI
+host/cli/        the rl CLI
 host/web/        the SvelteKit web app (static; rotorlink.dev)
 companion/       the Python desktop Companion
 tools/           brand_assets.py (the logo files)

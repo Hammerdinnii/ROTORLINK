@@ -43,10 +43,15 @@
 
 #include "choice.h"
 #include "rl.h"
+#include "rl_sym.h"
+#include "rl_background_contract.h"
 
 RL_MOD("background");
 
-#define PICTURE "background_disconnect.jpg"
+/* the file the stock UI reads for the home background: per platform (contract.json) */
+#define PICTURE RL_STOCK_PICTURE
+/* the uploaded picture in the data folder: mod.json data.image.file, the same on every platform */
+#define MINE "background_disconnect.jpg"
 
 static const rl_host *H;
 static char g_dir[256], g_conf[256], g_files[256];
@@ -85,7 +90,7 @@ static int stored(const char *key) {
 /* What to show for the settings and files as they are now. */
 static int decide(void) {
     char mine[320], pic[64], en[8];
-    snprintf(mine, sizeof mine, "%s/%s", g_dir, PICTURE);
+    snprintf(mine, sizeof mine, "%s/%s", g_dir, MINE);
     int have = access(mine, R_OK) == 0;
     int hp = stored("picture") && H->cfg_get(NULL, "picture", pic, sizeof pic) >= 0;
     int he = H->cfg_get(NULL, "enabled", en, sizeof en) >= 0;
@@ -133,7 +138,7 @@ static int redirect(const char *path, char *out, size_t n) {
         int pick = current();
         if (pick == BG_STOCK) return 0;
         if (pick == BG_MINE) {
-            snprintf(out, n, "%s/%s", g_dir, PICTURE);
+            snprintf(out, n, "%s/%s", g_dir, MINE);
             return access(out, R_OK) == 0;
         }
         return preset_path(pick, out, n) == 0;
@@ -206,7 +211,7 @@ static void reload_on_ui(void *arg) {
 static long long mine_stamp(void) {
     char mine[320];
     struct stat st;
-    snprintf(mine, sizeof mine, "%s/%s", g_dir, PICTURE);
+    snprintf(mine, sizeof mine, "%s/%s", g_dir, MINE);
     if (syscall(__NR_newfstatat, AT_FDCWD, mine, &st, 0) < 0) return 0;
     return (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec + st.st_size;
 }
@@ -238,8 +243,11 @@ __attribute__((visibility("default"))) int rl_mod_init(const rl_host *host) {
     g_choice = decide();
     g_stamp = mine_stamp();
     log_choice(g_choice);
-    g_get_bitmap = (get_bitmap_fn)dlsym(RTLD_DEFAULT, "ZV902Resources_GetBackgroundExternalBitmap");
-    g_reload = (reload_fn)dlsym(RTLD_DEFAULT, "DuBitmapExternBitmap_Reload");
+    /* rl_sym also finds RTLD_LOCAL libraries (the N3's UI library); on the Goggles 3
+     * it answers through dlsym first, as before. The getter's name is per-platform
+     * (contract.json); without it there is no live refresh, only the next UI start. */
+    g_get_bitmap = (get_bitmap_fn)rl_sym(RL_LIVE_GET_BITMAP);
+    g_reload = (reload_fn)rl_sym(RL_LIVE_RELOAD);
     if (!g_get_bitmap) g_reload = NULL;
     g_display = H->service_get(RL_SERVICE_DISPLAY, 2);
     if (!g_reload || !g_display)

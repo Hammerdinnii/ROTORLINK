@@ -14,7 +14,7 @@ What is in here
   serve.mjs      a small local server for site/ (Node.js only)
   bundle.json,
   files/         the goggles' side (mods, runtime): `rl install --bundle=<this zip>`
-                 from a source checkout installs it without building
+                 installs it without building (from a checkout, see docs/dev.md)
 
 Experimental software, early and not made or supported by DJI. Use it at your own risk.
 Source, docs and the checksums of this release: https://github.com/Hammerdinnii/ROTORLINK

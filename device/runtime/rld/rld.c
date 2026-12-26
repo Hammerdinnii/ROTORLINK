@@ -4,7 +4,7 @@
  *   rld boot                  init service at power-on: no-op unless armed
  *   rld start [--detach]      start a session now (init service or ADB shell)
  *   rld stop                  stop the session, stock UI back
- *   rld status                JSON
+ *   rld status                what is installed and running, one "name: value" line each
  *   rld log [-n N]            the ring log
  *   rld commit <stage> [--ram]  install the staged version (atomic swap); --ram:
  *                             into a tmpfs over /vendor/rotorlink (until reboot)
@@ -18,8 +18,19 @@
  *   rld config set <mod> k=v… change some (checked against the schema, merged, atomic); says
  *                             whether a changed one needs a UI reload
  *   rld journal <text>        add a line to the log (host actions)
+ *   rld usb [on|off|switch]   the ROTORLINK USB mode
  *
- * Every command prints one JSON object on stdout. SPDX-License-Identifier: AGPL-3.0-or-later
+ * The flat layout's build (RL_FLAT, Goggles N3) has no commit, finalize, rollback, uninstall,
+ * leave-ram and usb: the hosts install there.
+ *
+ * For people at a bare `adb shell` (recovery: `rld stop`, `rld safe on`, `rld rollback`, `rld
+ * uninstall`) and for the control protocol's server, which runs the same commands: each prints one
+ * line on stdout (`status`, `log` and `config` print their text), and the long ones (commit,
+ * settle, revert, rollback, uninstall) their log lines on stderr while they run. Exit
+ * code: 0 done, 1 failed (the line says why), 2 usage, 3 partly done (commit: the new version is
+ * current, a later step failed; rollback/revert: swapped, but not cleanly). What a host needs back
+ * is in state files: commit's install receipt (state/install_id), `current`, the session file.
+ * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 #include <dirent.h>
 #include <errno.h>
@@ -37,220 +48,68 @@
 
 #include "rld.h"
 #include "boot.h"
+#include "rotorlink-control.pb.h"
 
-int rld_fail(const char *fmt, ...) {
-    char msg[512];
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(msg, sizeof msg, fmt, ap);
-    va_end(ap);
-    rlc_log('E', "rld", "%s", msg);
-    fputs("{\"ok\":false,\"error\":", stdout);
-    rlc_json_str(stdout, msg);
-    fputs("}\n", stdout);
-    return 1;
-}
+/* `rld status` for people: one "name: value" line per field of RldStatus (yes/no, "-" for none). */
+static const char *yesno(int v) { return v ? "yes" : "no"; }
+static const char *dash(const char *v) { return v[0] ? v : "-"; }
 
-int rld_current_dir(char *out, int n) {
-    char cur[RLC_PATH_MAX], target[RLC_PATH_MAX];
-    out[0] = 0;
-    P(cur, RL_PATH_CURRENT);
-    ssize_t r = readlink(cur, target, sizeof target);
-    if (r < 0) return errno == ENOENT ? 0 : -1;
-    /* swap_current writes a bare version dir name; anything else is not ours to interpret */
-    if ((size_t)r == sizeof target || r >= n) { errno = ENAMETOOLONG; return -1; }
-    target[r] = 0;
-    if (target[0] != 'v' || !rlc_valid_token(target, (size_t)n - 1)) { errno = EINVAL; return -1; }
-    memcpy(out, target, (size_t)r + 1);
-    return 0;
-}
-
-int rld_load_current(idx_t *x, char *err, int errlen) {
-    char p[RLC_PATH_MAX];
-    PJ(p, RL_PATH_CURRENT, RL_FILE_INDEX);
-    return idx_load(x, p, err, errlen);
-}
-
-void rld_build_id(char *out, int n) {
-    static const char *props[] = RL_INIT_BUILD_PROPERTIES;
-    int off = 0;
-    out[0] = 0;
-    for (int i = 0; i < RL_INIT_BUILD_PROPERTIES_COUNT && off < n; i++) {
-        char v[128];
-        plat_prop_get(props[i], v, sizeof v);
-        off += snprintf(out + off, (size_t)(n - off), "%s%s", i ? "|" : "", v);
-    }
-}
-
-int rld_session_stop(int timeout_ms) {
-    if (!rlc_session_running()) return 0;
-    char p[RLC_PATH_MAX];
-    PJ(p, RL_PATH_RUN, RL_FILE_STOP_REQ);
-    rlc_write_str(p, "stop\n");
-    for (int t = 0; t < timeout_ms; t += 100) {
-        if (!rlc_session_running()) return 0;
-        rlc_sleep_ms(100);
-    }
-    return -1;
-}
-
-/* ---- battery -------------------------------------------------------------- */
-
-/* The goggles' own battery is the pack's MCU report: dji_sys logs it about every two seconds
- * ("DUSS7F  : 1,10,real_soc:97,bat_on_charge:1,...,temperature:250,..."). Nothing else exposes
- * it: there is no /sys/class/power_supply and no battery service. The log's tail is enough,
- * and both the session and the ADB shell may read it. 1 = found. */
-#define BATTERY_TAIL 65536
-
-static int battery_read(int *soc, int *charging, int *temp_c10) {
-    char path[RLC_PATH_MAX];
-    P(path, RL_PATH_BLACKBOX_LOG);          /* rlc_path: the host tests' root */
-    FILE *f = fopen(path, "re");
-    if (!f) return 0;
-    char *buf = NULL;
-    int found = 0;
-    if (fseek(f, 0, SEEK_END) == 0) {
-        long n = ftell(f), take = n > BATTERY_TAIL ? BATTERY_TAIL : n;
-        buf = take > 0 ? malloc((size_t)take + 1) : NULL;
-        if (buf && fseek(f, n - take, SEEK_SET) == 0) {
-            size_t got = fread(buf, 1, (size_t)take, f);
-            buf[got] = 0;
-            char *last = NULL;
-            for (char *q = strstr(buf, "real_soc:"); q; q = strstr(q + 1, "real_soc:")) last = q;
-            if (last) {
-                int v = 0, ch = 0, t = 0;
-                if (sscanf(last, "real_soc:%d", &v) == 1) {
-                    *soc = v;
-                    char *c = strstr(last, "bat_on_charge:");
-                    *charging = c && sscanf(c, "bat_on_charge:%d", &ch) == 1 && ch != 0;
-                    char *tt = strstr(last, "temperature:");
-                    *temp_c10 = tt && sscanf(tt, "temperature:%d", &t) == 1 ? t : 0;
-                    found = 1;
-                }
-            }
-        }
-    }
-    free(buf);
-    fclose(f);
-    return found;
-}
-
-static void print_battery(void) {
-    int soc = 0, charging = 0, t = 0;
-    if (!battery_read(&soc, &charging, &t)) { fputs(",\"battery\":null", stdout); return; }
-    printf(",\"battery\":{\"soc\":%d,\"charging\":%s,\"temp_c10\":%d}", soc, charging ? "true" : "false", t);
-}
-
-/* ---- status --------------------------------------------------------------- */
-
-static void kv_str(const char *k, const char *v, int *first) {
-    printf("%s\"%s\":", *first ? "" : ",", k);
-    rlc_json_str(stdout, v);
-    *first = 0;
-}
-
-static void read_trim(const char *dir, const char *name, char *out, size_t n) {
-    char p[RLC_PATH_MAX];
-    PJ(p, dir, name);
-    if (rlc_read(p, out, n) < 0) { out[0] = 0; return; }
-    size_t l = strlen(out);
-    while (l && (out[l - 1] == '\n' || out[l - 1] == ' ')) out[--l] = 0;
+static void status_text(const rotorlink_control_v1_RldStatus *st) {
+    printf("rld: %s\n", st->rld);
+    printf("installed: %s\n", yesno(st->installed));
+    printf("version: %s\n", dash(st->version));
+    printf("dir: %s\n", dash(st->dir));
+    if (st->index_error[0]) printf("index_error: %s\n", st->index_error);
+    printf("mods:");
+    for (pb_size_t i = 0; i < st->mods_count; i++)
+        printf("%s %s %s%s", i ? "," : "", st->mods[i].id, st->mods[i].version,
+               st->mods[i].kind == rotorlink_control_v1_ModKind_MOD_KIND_CORE ? " (core)" : "");
+    printf("%s\n", st->mods_count ? "" : " -");
+    printf("other_versions:");
+    for (pb_size_t i = 0; i < st->other_versions_count; i++) printf(" %s", st->other_versions[i]);
+    printf("%s\n", st->other_versions_count ? "" : " -");
+    printf("tree: %s\n", dash(st->tree));
+    printf("ram: %s\n", yesno(st->ram));
+    printf("boot_start_installed: %s\n", yesno(st->boot_start_installed));
+    printf("boot_trigger: %s\n", st->has_boot_trigger ? yesno(st->boot_trigger) : "not readable");
+    printf("armed: %s\n", yesno(st->armed));
+    printf("disabled: %s\n", yesno(st->disabled));
+    printf("attempts: %u of %u\n", (unsigned)st->attempts, (unsigned)st->attempts_max);
+    printf("usb: %s at boot start, %s now%s\n", st->usb.enabled ? "on" : "off", st->usb.active ? "active" : "not active",
+           st->usb.restart ? " (restart the goggles once: an older boot.rc is loaded)" : "");
+    printf("build: %s\n", dash(st->build.current));
+    printf("build_installed: %s\n", dash(st->build.installed));
+    printf("last_boot: %s\n", dash(st->last_boot));
+    printf("last_crash: %s\n", dash(st->last_crash));
+    if (st->has_battery)
+        printf("battery: %u%%%s, %s%d.%d C\n", (unsigned)st->battery.soc, st->battery.charging ? " charging" : "",
+               st->battery.temp_c10 < 0 ? "-" : "", abs((int)st->battery.temp_c10) / 10, abs((int)st->battery.temp_c10) % 10);
+    else
+        printf("battery: -\n");
+    const rotorlink_control_v1_SessionInfo *si = &st->session.info;
+    if (!st->session.running) printf("session: -\n");
+    else if (!st->session.has_info) printf("session: running\n");
+    else
+        printf("session: %s, rld %d (%s), ui %d, %s, dir %s\n", rld_session_mode(si->mode), (int)si->rld_pid,
+               dash(si->rld_version), (int)si->ui_pid, si->healthy ? "healthy" : "not yet healthy", dash(si->dir));
+    const rotorlink_control_v1_LoaderHealth *h = &st->session.health;
+    if (st->session.has_health)
+        printf("health: ui %d, %d of %d modules, %ld frames, %d s\n", (int)h->pid, (int)h->loaded, (int)h->expected,
+               (long)h->frames, (int)h->seconds);
+    else
+        printf("health: -\n");
+    printf("stock_ui: %s\n", dash(st->stock_ui));
+    printf("vendor_ro: %s\n", !st->has_vendor_ro ? "-" : yesno(st->vendor_ro));
 }
 
 static int cmd_status(void) {
-    char p[RLC_PATH_MAX], buf[512], cur[128];
-    int first = 1;
-    printf("{\"ok\":true");
-    first = 0;
-    kv_str("rld", RL_BUILD_VERSION, &first);
-
-    idx_t x;
-    char err[200];
-    int installed = rld_load_current(&x, err, sizeof err) == 0;
-    rld_current_dir(cur, sizeof cur);
-    printf(",\"installed\":%s", installed ? "true" : "false");
-    char terr[300] = "";
-    if (installed && rld_tree_check(&x, terr, sizeof terr) == 0) terr[0] = 0;
-    if (installed) {
-        kv_str("version", x.version, &first);
-        kv_str("dir", cur, &first);
-        printf(",\"mods\":[");
-        for (int i = 0; i < x.nmods; i++) {
-            printf("%s{\"id\":", i ? "," : "");
-            rlc_json_str(stdout, x.mods[i].id);
-            printf(",\"version\":");
-            rlc_json_str(stdout, x.mods[i].version);
-            printf(",\"kind\":");
-            rlc_json_str(stdout, x.mods[i].kind);
-            printf("}");
-        }
-        printf("]");
-        idx_free(&x);
-    } else if (cur[0]) {
-        kv_str("index_error", err, &first);
-    }
-    kv_str("tree", terr[0] ? terr : NULL, &first);
-    printf(",\"ram\":%s", rld_is_ram() ? "true" : "false");
-
-    /* other version dirs (a previous one waits for finalize/rollback) */
-    printf(",\"other_versions\":[");
-    P(p, RL_PATH_VENDOR_ROOT);
-    DIR *d = opendir(p);
-    int n = 0;
-    if (d) {
-        struct dirent *e;
-        while ((e = readdir(d)))
-            if (e->d_name[0] == 'v' && strcmp(e->d_name, cur)) {
-                printf("%s", n++ ? "," : "");
-                rlc_json_str(stdout, e->d_name);
-            }
-        closedir(d);
-    }
-    printf("]");
-
-    P(p, RL_PATH_BOOT_RC);
-    printf(",\"boot_start_installed\":%s", rlc_exists(p) ? "true" : "false");
-    /* null: not readable from this domain (the ADB shell under enforcing) */
-    printf(",\"boot_trigger\":%s", !boot_trigger_readable() ? "null" : boot_trigger_present() ? "true" : "false");
-    PJ(p, RL_PATH_STATE, RL_FILE_ARMED);
-    printf(",\"armed\":%s", rlc_exists(p) ? "true" : "false");
-    PJ(p, RL_PATH_STATE, RL_FILE_DISABLED);
-    printf(",\"disabled\":%s", rlc_exists(p) ? "true" : "false");
-    PJ(p, RL_PATH_STATE, RL_FILE_ATTEMPTS);
-    printf(",\"attempts\":%ld,\"attempts_max\":%d", rlc_read_long(p, 0), RL_LIMIT_BOOT_ATTEMPTS_MAX);
-    printf(",\"usb\":{\"enabled\":%s,\"active\":%s}", usb_mode_enabled() ? "true" : "false", usb_mode_active() ? "true" : "false");
-
-    char b_now[300], b_inst[300];
-    rld_build_id(b_now, sizeof b_now);
-    read_trim(RL_PATH_STATE, RL_FILE_BUILD, b_inst, sizeof b_inst);
-    printf(",\"build\":{\"current\":");
-    rlc_json_str(stdout, b_now);
-    printf(",\"installed\":");
-    rlc_json_str(stdout, b_inst[0] ? b_inst : NULL);
-    printf("}");
-
-    read_trim(RL_PATH_STATE, RL_FILE_LAST_BOOT, buf, sizeof buf);
-    kv_str("last_boot", buf[0] ? buf : NULL, &first);
-    read_trim(RL_PATH_STATE, RL_FILE_LAST_CRASH, buf, sizeof buf);
-    kv_str("last_crash", buf[0] ? buf : NULL, &first);
-    print_battery();
-
-    int running = rlc_session_running();
-    printf(",\"session\":{\"running\":%s", running ? "true" : "false");
-    read_trim(RL_PATH_RUN, RL_FILE_SESSION, buf, sizeof buf);
-    printf(",\"info\":");
-    rlc_json_str(stdout, running && buf[0] ? buf : NULL);
-    read_trim(RL_PATH_RUN, RL_FILE_HEALTH, buf, sizeof buf);
-    printf(",\"health\":");
-    rlc_json_str(stdout, running && buf[0] ? buf : NULL);
-    printf("}");
-
-    char svc[32];
-    plat_service_state(RL_INIT_UI_SERVICE, svc, sizeof svc);
-    kv_str("stock_ui", svc, &first);
-    int ro = plat_is_ro(RL_PATH_VENDOR_MOUNT);
-    printf(",\"vendor_ro\":%s", ro == 1 ? "true" : ro == 0 ? "false" : "null");
-    printf("}\n");
+    static rotorlink_control_v1_RldStatus st;
+    rld_status_fill(&st);
+    status_text(&st);
+    /* TEMPORARY, remove in 0.7.0: hosts of v0.5.0 and earlier read `rld status` over ADB as a JSON
+     * line and show its error; without it they say "no answer". Always printed: their ADB shell
+     * runs on a terminal, so an isatty check would hide it from them. */
+    printf("{\"ok\":false,\"error\":\"rotorlink %s on the goggles needs a newer ROTORLINK app: open rotorlink.dev/app and reload the page, or update rl or the Companion\"}\n", RL_BUILD_VERSION);
     return 0;
 }
 
@@ -281,32 +140,26 @@ static int cmd_log(int lines) {
         if (buf[start - 1] == '\n' && start != len && ++seen >= lines) break;
         start--;
     }
-    fputs("{\"ok\":true,\"log\":", stdout);
-    rlc_json_str(stdout, buf + start);
-    fputs("}\n", stdout);
+    fputs(buf + start, stdout);
     free(buf);
     return 0;
 }
 
 /* ---- small state commands ------------------------------------------------- */
 
-static int ok(void) { fputs("{\"ok\":true}\n", stdout); return 0; }
+/* The one line a command prints: what it did, for people (and as Response.message for hosts). */
+static int ok(const char *what) { printf("%s\n", what); return 0; }
 
 /* ---- settings: the same writer as the settings app and core.link (rlc_cfg_*) --------------- */
 
 static void print_config(const char *mod) {
     rlc_cfg_field f[32];
     int n = rlc_cfg_fields(mod, f, 32);
-    fputs("\"config\":{", stdout);
     for (int i = 0; i < n; i++) {
         char v[RLC_CFG_VALUE];
         if (rlc_cfg_get(mod, f[i].key, v, sizeof v) < 0) v[0] = 0;
-        if (i) putchar(',');
-        rlc_json_str(stdout, f[i].key);
-        putchar(':');
-        rlc_json_str(stdout, v);
+        printf("%s=%s\n", f[i].key, v);
     }
-    putchar('}');
 }
 
 /* rld config get <mod> | set <mod> key=value ... */
@@ -334,11 +187,8 @@ static int cmd_config(int argc, char **argv) {
     } else if (strcmp(argv[2], "get")) {
         return rld_fail("usage: rld config get <mod> | set <mod> key=value ...");
     }
-    printf("{\"ok\":true,\"mod\":");
-    rlc_json_str(stdout, mod);
-    printf(",\"reload\":%s,", reload ? "true" : "false");
     print_config(mod);
-    fputs("}\n", stdout);
+    if (reload) puts("a changed setting takes effect after a UI reload");
     return 0;
 }
 
@@ -388,7 +238,8 @@ int rld_arm(int on, char *err, size_t n) {
 
 static int cmd_arm(int on) {
     char err[300];
-    return rld_arm(on, err, sizeof err) < 0 ? rld_fail("%s", err) : ok();
+    if (rld_arm(on, err, sizeof err) < 0) return rld_fail("%s", err);
+    return ok(on ? "boot start armed: the next normal power-on starts the mods" : "boot start off");
 }
 
 static int cmd_safe(int on) {
@@ -399,6 +250,7 @@ static int cmd_safe(int on) {
         /* an armed trigger stays: the next boot proves the handoff and removes
          * it itself, without ever touching the UI */
         rlc_log('I', "rld", "kill switch on");
+        return ok("kill switch on: no session starts, at power-on or by hand (rld safe off)");
     } else {
         unlink(p);
         rlc_log('I', "rld", "kill switch off");
@@ -406,19 +258,39 @@ static int cmd_safe(int on) {
         if (rlc_exists(p) && !boot_trigger_present() && boot_trigger_plant() < 0)
             return rld_fail("kill switch off, but the boot trigger could not be planted (see the log)");
     }
-    return ok();
+    return ok("kill switch off");
 }
 
+#ifdef RL_HOST
+/* simulated init starts the stock UI at once; a test shortens the wait or keeps it from starting */
+static int stock_wait_ms(void) {
+    const char *v = getenv("RL_TEST_STOCK_WAIT_MS");
+    return v ? atoi(v) : 5000;
+}
+#else
+#define stock_wait_ms() 5000
+#endif
+
+/* -1: the session did not stop; 1: it stopped, but init does not report the stock UI running
+ * within a few seconds */
 int rld_stop_to_stock(void) {
     if (rld_session_stop(RLD_STOP_WAIT_MS) < 0) return -1;
     char st[32];
     plat_service_state(RL_INIT_UI_SERVICE, st, sizeof st);
     if (strcmp(st, "running")) plat_service(RL_INIT_UI_SERVICE, 1);
+    for (int t = 0; strcmp(st, "running"); t += 100) {
+        if (t >= stock_wait_ms()) return 1;
+        rlc_sleep_ms(100);
+        plat_service_state(RL_INIT_UI_SERVICE, st, sizeof st);
+    }
     return 0;
 }
 
 static int cmd_stop(void) {
-    return rld_stop_to_stock() < 0 ? rld_fail("session did not stop") : ok();
+    int was = rlc_session_running(), rc = rld_stop_to_stock();
+    if (rc < 0) return rld_fail("session did not stop");
+    if (rc > 0) { rld_fail("stopped, but the stock UI does not run (init did not start it)"); return 3; }
+    return ok(was ? "stopped; the stock UI is back" : "no session was running");
 }
 
 /* ---- power: the session reboots or powers off, a shell may not ----------------------------- */
@@ -460,7 +332,7 @@ int rld_power_off(void) {
 static int cmd_power(const char *what) {
     if (!what || (strcmp(what, "reboot") && strcmp(what, "off"))) return rld_fail("usage: rld power reboot|off");
     int off = !strcmp(what, "off");
-    if (rlc_power_request(off) == 0) return ok();
+    if (rlc_power_request(off) == 0) return ok(off ? "the goggles switch off" : "the goggles reboot");
     if (errno == ESRCH)
         return rld_fail("no session runs: the session %s the goggles (init refuses sys.powerctl to this "
                         "shell), so the mods have to be running",
@@ -469,38 +341,43 @@ static int cmd_power(const char *what) {
 }
 
 static void usage(void) {
-    fputs("usage: rld boot|start [--detach]|stop|status|log [-n N]|commit <stage> [--ram]|\n"
-          "           finalize|settle <dir> <install-id> arm|disarm|rollback|revert <from> <install-id> <to>|uninstall [--purge]|leave-ram|arm|disarm|safe on|off|usb [on|off]|\n"
+    fputs("usage: rld boot|start [--detach]|stop|status|log [-n N]|arm|disarm|safe on|off|\n"
+#ifndef RL_FLAT
+          "           commit <stage> [--ram]|finalize|settle <dir> <install-id> arm|disarm|rollback|revert <from> <install-id> <to>|uninstall [--purge]|leave-ram|usb [on|off]|\n"
+#endif
           "           power reboot|off|config get|set <mod> [key=value ...]|journal <text>|version\n",
           stderr);
 }
 
+#ifndef RL_FLAT
 /* Rollback and uninstall may need to remove the very binary running the command.
- * Leave it before changing the install, not by exempting our own PID from pruning. */
+ * Leave it before changing the install, not by exempting our own PID from pruning. The copy goes to
+ * the temp folder. */
 static int leave_vendor_image(char **argv) {
-    char exe[RLC_PATH_MAX], root[RLC_PATH_MAX], data[RLC_PATH_MAX], run[RLC_PATH_MAX], copy[RLC_PATH_MAX];
+    char exe[RLC_PATH_MAX], root[RLC_PATH_MAX], tmp[RLC_PATH_MAX], copy[RLC_PATH_MAX + 32];
     ssize_t len = readlink("/proc/self/exe", exe, sizeof exe);
     if (len < 0 || (size_t)len == sizeof exe) return -1;
     exe[len] = 0;
-    P(run, RL_PATH_RUN);
-    snprintf(copy, sizeof copy, "%s/rld.%d", run, (int)getpid());
-    if (!strcmp(copy, exe)) return unlink(copy);
     P(root, RL_PATH_VENDOR_ROOT);
     size_t n = strlen(root);
-    if (strncmp(exe, root, n) || exe[n] != '/') return 0;
-    /* only the dirs the copy needs: uninstall --purge must work past a broken data dir */
-    char why[300];
-    P(data, RL_PATH_DATA_ROOT);
-    if (tree_dir(data, RL_TREE_DATA_MODE, RL_TREE_DATA_LABEL, 1, 0, why, sizeof why) < 0 ||
-        tree_dir(run, RL_TREE_DATA_MODE, RL_TREE_DATA_LABEL, 1, 0, why, sizeof why) < 0) {
-        rlc_log('E', "rld", "%s", why);
+    if (strncmp(exe, root, n) || exe[n] != '/') {
+        /* nothing to leave, and no temp folder needed (core.link's copy of a leftover's rld); the
+         * copy made below, now running, goes (the open inode stays) */
+        rlc_path(tmp, sizeof tmp, RL_PATH_TMP);
+        snprintf(copy, sizeof copy, "%s/rld.%d", tmp, (int)getpid());
+        return strcmp(copy, exe) ? 0 : unlink(copy);
+    }
+    if (rlc_tmp_dir(tmp, sizeof tmp) < 0) {
+        rlc_log('E', "rld", "temp folder %s: %s", RL_PATH_TMP, strerror(errno));
         return -1;
     }
+    snprintf(copy, sizeof copy, "%s/rld.%d", tmp, (int)getpid());
     if (rlc_copy_file("/proc/self/exe", copy, 0755) < 0) return -1;
     execv(copy, argv);
     unlink(copy);
     return -1;
 }
+#endif
 
 int main(int argc, char **argv) {
     /* Same modes whoever starts us: the ADB shell has umask 000, init 077. */
@@ -508,10 +385,10 @@ int main(int argc, char **argv) {
     if (argc < 2) { usage(); return 2; }
     const char *c = argv[1];
     int has = 0;
-    for (int i = 2; i < argc; i++) has |= !strcmp(argv[i], "--detach") ? 1 : !strcmp(argv[i], "--purge") ? 4 : !strcmp(argv[i], "--ram") ? 8 : 0;
+    for (int i = 2; i < argc; i++) has |= !strcmp(argv[i], "--detach") ? 1 : !strcmp(argv[i], "--purge") ? 4 : !strcmp(argv[i], "--ram") ? 8 : !strcmp(argv[i], "--handover") ? 16 : 0;
 
-    if (!strcmp(c, "boot")) return cmd_session(1, 0);
-    if (!strcmp(c, "start")) return cmd_session(0, has & 1);
+    if (!strcmp(c, "boot")) return cmd_session(1, 0, 0);
+    if (!strcmp(c, "start")) return cmd_session(0, has & 1, (has & 16) != 0);
     if (!strcmp(c, "stop")) return cmd_stop();
     if (!strcmp(c, "status")) return cmd_status();
     if (!strcmp(c, "log")) {
@@ -519,9 +396,19 @@ int main(int argc, char **argv) {
         if (argc >= 4 && !strcmp(argv[2], "-n")) n = atoi(argv[3]);
         return cmd_log(n > 0 ? n : 200);
     }
+#ifndef RL_FLAT
+    /* the long ones say what they do while they do it (the server forwards it as progress) */
+    static const char *const talk[] = { "commit", "settle", "finalize", "rollback", "revert", "uninstall", "leave-ram" };
+    for (size_t i = 0; i < sizeof talk / sizeof talk[0]; i++) if (!strcmp(c, talk[i])) rlc_log_echo(1);
     if (!strcmp(c, "commit")) {
         if (argc < 3) { usage(); return 2; }
-        return cmd_commit(argv[2], has & 8);
+        const char *id = NULL;
+        for (int i = 3; i < argc; i++)
+            if (!strcmp(argv[i], "--id")) {
+                if (i + 1 == argc) { usage(); return 2; }
+                id = argv[++i];
+            }
+        return cmd_commit(argv[2], has & 8, id);
     }
     if (!strcmp(c, "finalize") && argc == 2) return cmd_finalize(NULL, NULL, -1);
     if (!strcmp(c, "settle") && argc == 5 && (!strcmp(argv[4], "arm") || !strcmp(argv[4], "disarm")))
@@ -533,10 +420,11 @@ int main(int argc, char **argv) {
         return !strcmp(c, "revert") ? cmd_rollback(argv[2], argv[3], argv[4]) : cmd_rollback(NULL, NULL, NULL);
     }
     if (!strcmp(c, "leave-ram")) return cmd_leave_ram();
+    if (!strcmp(c, "usb")) return cmd_usb(argc >= 3 ? argv[2] : NULL);
+#endif
     if (!strcmp(c, "arm")) return cmd_arm(1);
     if (!strcmp(c, "disarm")) return cmd_arm(0);
     if (!strcmp(c, "safe") && argc >= 3) return cmd_safe(!strcmp(argv[2], "on"));
-    if (!strcmp(c, "usb")) return cmd_usb(argc >= 3 ? argv[2] : NULL);
     if (!strcmp(c, "power")) return cmd_power(argc >= 3 ? argv[2] : NULL);
     if (!strcmp(c, "config")) return cmd_config(argc, argv);
     if (!strcmp(c, "journal") && argc >= 3) {
@@ -546,9 +434,9 @@ int main(int argc, char **argv) {
             if (i + 1 < argc) strncat(msg, " ", sizeof msg - strlen(msg) - 1);
         }
         rlc_log('I', "journal", "%s", msg);
-        return ok();
+        return ok("logged");
     }
-    if (!strcmp(c, "version")) { printf("{\"ok\":true,\"rld\":\"%s\",\"sdk\":\"%s\"}\n", RL_BUILD_VERSION, RL_SDK_VERSION); return 0; }
+    if (!strcmp(c, "version")) { printf("rld %s (sdk %s)\n", RL_BUILD_VERSION, RL_SDK_VERSION); return 0; }
     usage();
     return 2;
 }

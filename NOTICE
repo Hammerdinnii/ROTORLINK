@@ -15,8 +15,9 @@ THE PLATFORM
 
 ROTORLINK's on-goggles runtime (device/), mods (mods/), contract (contract/),
 host core, CLI and web app (host/) are a modified version of the work whose
-NOTICE follows, version 0.5.0, taken on 2026-12-15. ROTORLINK renamed it and
-has modified it since that date.
+NOTICE follows, first taken on 2026-12-15 (version 0.5.0) and updated on
+2026-12-26 to its state of 2026-12-24 (commit 965db8e0). ROTORLINK renamed it
+and has modified it since 2026-12-15.
 
 Its NOTICE follows unchanged, as its license and toolya's additional terms
 require:

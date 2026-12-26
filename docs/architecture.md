@@ -1,5 +1,7 @@
 # Architecture
 
+See [Platform compatibility](platforms.md) for model differences and firmware coverage.
+
 ROTORLINK turns a rooted DJI Goggles 3 into a small, safe mod platform. It has four parts that
 share one contract ([`contract/`](../contract)):
 
@@ -30,6 +32,8 @@ manifests, plans an install and transfers an extracted staging tree with a line-
 /vendor/rotorlink/v<ver>-<id>/
   index                                 what is installed (files, preload order, mods)
   menu                                  menu entries generated from mod manifests
+  settings                              settings schema generated from mod manifests (line-based)
+  manifests/<id>.json                   each mod's mod.json, compact, for clients (get_manifest)
   bin/rld                               launcher, supervisor, installer (label dji_services_exec)
   lib/loader.so                         the only always-preloaded library (vendor_file)
   core/display.so  core/menu.so         core services in the UI (vendor_file)
@@ -44,7 +48,9 @@ manifests, plans an install and transfers an extracted staging tree with a line-
   run/                                  cleared on every start: health, breadcrumb, session, leases
   run/hub/                              the hub's socket and lock; imu_on (kept until a stop
                                        of the MCU attitude stream is confirmed)
-  uploads/<uuid>/                       one install's upload, separate from older hosts' stage/
+  run/ui/palette                        shared rl_palette_file (or rl_style_file: palette and shapes) for dynamic rl_ui theming
+  tmp/                                  temp folder (`paths.tmp`), emptied once per boot (below);
+                                       tmp/stage-<16hex>/ is one install's upload
 /cache/upgrade_test/                    derived state, re-planted by every boot start:
   upgrade_info                          upgrade_tag:client_saved_cmd_size + its value
   UP_INFO_BLK_UP_TEST_SAVED_CMD         the fixed command line init gets
@@ -53,14 +59,11 @@ manifests, plans an install and transfers an extracted staging tree with a line-
 Every directory above has the mode and SELinux label that `contract/device.json` (`tree`) gives
 its class; `rld` creates and repairs them at every commit and session start (umask 022), so two
 units end up identical whatever created a folder first (the ADB shell has umask 000, init 077).
-Host code creates the upload area before it has a `rld` to run. Commit removes its own stage;
-on error the host tries to remove it. Losing the connection can leave an abandoned upload in
-`/data`. An installed `rld` removes the upload area during uninstall. If a first install never
-published `rld`, uninstall leaves all stages alone: another host may still be uploading. Once
-the failed uploader has stopped, remove **only** the exact `/data/rotorlink/uploads/<uuid>`
-directory in that install's progress log or, with `--json`, in the error if cleanup could not be
-confirmed. If allocation itself was not confirmed, verify ownership before removing anything.
-Never sweep the parent or guess from age.
+The host never creates a folder itself: it asks core.link for a stage (`new_stage`), and the
+server makes `tmp/stage-<16hex>` (after the temp folder's per-boot cleanup). The commit runs the
+stage's own `rld`, which removes the stage; the server removes what is left of it after a
+failed commit. A connection lost during the upload leaves the stage in the temp folder, and
+the next boot's cleanup or the next uninstall removes it.
 A RAM try is a tmpfs that `rld commit --ram` mounts over
 `/vendor/rotorlink` itself (creating the empty mount point once); a real install or an uninstall
 unmounts it first.
@@ -77,7 +80,68 @@ power-on; on another 01.00.1600 unit the labels survived, cause unknown). There 
 not open its own tree and every boot start ended in the stock UI. A commit moves such a tree over (config,
 data, state, log) and removes it. Libraries keep the default `/vendor` label (`vendor_file`),
 which `dji_services` may map and execute. Labels are set on our own files at install time; no
-policy or `file_contexts` file is edited. Nothing in the runtime uses `/data/local/tmp`; only the host runs a copy of a leftover `rld` there (`rotorlink-rld.<hex>`) to uninstall it, and every uninstall removes `/data/local/tmp/rotorlink*` (such copies, and the `rotorlink-dev` dir of earlier dev tools).
+policy or `file_contexts` file is edited.
+
+The temp folder `/data/rotorlink/tmp` holds what the ADB shell runs from outside `/vendor`: a
+host's control server (`host-<sha16>/rotorlink_link`, one folder per build, pushed only when
+missing; `adb push` creates the folders and the `file_contexts` label, which is the data tree's,
+but this firmware's adbd runs `fs_config` for `/data` paths and writes a pushed file 0644
+whatever mode the sync protocol asks, so `pushFile` chmods it through the shell after the
+transport writes it; the tree check does not look at `tmp`, and the next commit repairs
+`/data/rotorlink` itself) and `rld`'s copy of itself for an uninstall (`rld.<pid>`). It is not
+mapped to the tree of 0.3.0 and older (`rlc_legacy_data`). One accessor, `rlc_tmp_dir`, owns it:
+the first call after a boot (a `.boot` marker with the kernel's boot id, under a `flock`) empties
+it, keeping the running program's own file. Rule: a host starts its server before it writes
+anything else there, so that cleanup never removes a file in use. Every uninstall removes it (it
+is not user data). The session never uses it. The host still runs a copy of a leftover `rld` from
+`/data/local/tmp/rotorlink-rld.<hex>` to uninstall it, and every uninstall removes
+`/data/local/tmp/rotorlink-*` (such copies, and the `rotorlink-dev` dir of earlier dev tools).
+
+### Two layouts, two backends
+
+The tree above is the Goggles 3's. The Goggles N3 (`zv300`) stays SELinux enforcing, because no address of
+its `selinux_state` is known, and there that tree cannot be created: the root shell (`su`) may remount
+`/vendor` but not write in it, and `dji_services` may write files there but not create directories. So its
+libraries, programs, boot rc and boot starter are flat `/vendor/rl_*` files: `su` remounts and
+puts each file on `/data`, `dji_services` copies it over, and `su` reads it back
+([vendorpush.ts](../host/core/src/vendorpush.ts)). The commands reach `dji_services` through DJI's
+`dji_blackbox` DUML handler ([blackbox.ts](../host/core/src/blackbox.ts); the contract's `blackbox`). The
+rest is in `/data/rotorlink/current` with `flat.index` as its index.
+
+Both are reached through the control protocol (below): status, settings, files, logs, stop, reload,
+the kill switch and the reboot are the same requests on both. Install, uninstall, start and start at
+power-on differ, so the host has a backend for each layout: the versioned one is
+[install.ts](../host/core/src/install.ts), the flat one
+[flatbackend.ts](../host/core/src/flatbackend.ts). [backend.ts](../host/core/src/backend.ts) picks one
+from the firmware contract and says which parts the goggles have (a RAM try, the USB mode, a
+rollback): `rl` and the web app ask that and never look at the layout, so a change for one model
+stays out of the other's code.
+
+Sessions, boot start, the kill switch, status, log and settings are `rld`'s on both. For the flat layout
+it is built with `RL_FLAT` (the contract header of a platform with `install_flat`):
+without `install.c` and `selinux.c`, and `index.c` reads `flat.index`. The N3 has no ROTORLINK USB mode,
+so hosts use the server they push over ADB (`rotorlink_link --socket`, a build for this layout). It
+serves with SELinux enforcing, as `su`: it may not execute the programs in `/vendor`, so it runs a copy of
+`rld` below `/data/rotorlink/current`, and it can't read whether the `/cache` trigger is planted
+(`boot_trigger` is absent from the status). A start and everything that writes `/cache` goes to
+`/vendor/rl_rld` through `dji_services` ([flatsession.ts](../host/core/src/flatsession.ts)).
+
+There is one set of files on the N3, replaced in place ([flatinstall.ts](../host/core/src/flatinstall.ts)).
+`flat.index` is removed first and written last: without it `rld` leaves the stock menu alone and
+nothing counts as installed, so an install cut short never runs a mix. The host reads the old version
+before it replaces it and writes it back when the new one does not start. Files of earlier versions and
+dropped mods go once the new version runs. An uninstall removes the `/cache` boot trigger first, then
+our flat `/vendor` files and `/data/rotorlink/current`; DJI's files are left untouched.
+
+### Other mods
+
+Before it writes anything, an install on either layout looks for other mod frameworks
+([other-mods.ts](../host/core/src/other-mods.ts)) and refuses while one is active: its programs, a replaced
+library, a boot property or trigger, or a running process. What those tools' own uninstallers leave behind
+(settings, pictures) is only a warning, since the user could not clear it with them. ROTORLINK never removes
+another mod's files. `rl doctor` and the diagnostics scan ([diagnostics.ts](../host/core/src/diagnostics.ts))
+show the same findings. The scan only reads; the app's diagnostics page offers the normal uninstall next to its
+result.
 
 ## Processes and SELinux domains
 
@@ -88,21 +152,21 @@ started it. Which domain a part runs in depends on who started `rld`:
 |---|---|---|---|---|
 | boot trigger (the fixed command line) | `sh -c` under DJI's `upgrade_test` | `start_dji_system.sh` → `product_config.sh` → `start_upgrade_test.sh -r` → `upgrade_test load_cmd` → `system()` | `start_dji_system` | — |
 | `rld boot` / `rld start` (launcher, supervisor) | `rld` | init (`rotorlink_boot` in `boot.rc`, after the trigger's `ctl.loadrc`) / the ADB shell through `runcon` (`rl start`, install, temporary install, the app) | `dji_services` (exec label `dji_services_exec`) | `dji_services` too |
-| `rld status`, `commit`, `arm`, … | short-lived `rld` | the ADB shell | — | `su` |
+| `rld status`, `commit`, `arm`, … | short-lived `rld` | core.link, for a request (or the ADB shell by hand) | — | the server's domain: `dji_services` in a session, `su` for the host's own server |
 | modded UI | `dji_glasses` (DJI's binary), child of `rld` | `rld` (fork, exec with `LD_PRELOAD`) | `dji_services` | `dji_services` |
 | loader, `core.display`, `core.menu`, mod libraries (`background`, `sounds`) | inside that `dji_glasses` | `LD_PRELOAD` (loader first) | same as the UI | same as the UI |
 | apps: `core.settings` (`rotorlink_settings`), PC Display (`pcdisplay_bridge`) | their own processes, children of `dji_glasses` | `core.menu` (fork/exec, own session, no `LD_PRELOAD`) | `dji_services` | `dji_services` |
 | hub (`rotorlink_hub`, core.hub) | its own process, child of `rld` | `rld` (with the session, right after the UI; restarted with a backoff; stopped with the session) | `dji_services` | `dji_services` |
 | the hub's IMU helper and stopper | the hub binary again (fork + exec); the helper in its own session | the hub (helper while the IMU has subscribers, stopper after a helper died); `rld` (stopper at the end of a session that left the IMU marker) | same as the hub | same as the hub |
-| `rotorlink_hub -Z`, `pcdisplay_bridge -Z` by hand | short-lived | the ADB shell (eyepiece-pc's safety stop) | — | `su` |
+| `rotorlink_hub -Z`, `pcdisplay_bridge -Z` by hand | short-lived | the ADB shell (by hand) | — | `su` |
 | stock UI | `dji_glasses` | init (`dji.glasses_service=1`) | `dji_services`; `rld` stops it for a session and starts it again after | same |
 
 Consequences: everything of ours runs in `dji_services`, the stock UI's own domain, so the policy
 DJI wrote for its UI is what our code gets (see the label choices above and the known limits in
 [safety.md](safety.md)). SELinux is permissive for all of it (safety.md, I8): `rld boot` clears
 the kernel's enforce flag after its boot gates through `/dev/mem` (labelled `device`, which
-`dji_domain` may map), and a host switches goggles that booted stock when its ADB connection
-opens. No stock domain logs a denial on the goggles, so this changes nothing for DJI's services;
+`dji_domain` may map), and the host's own server switches goggles that booted stock when it
+starts over ADB (and the host refuses goggles where that fails). No stock domain logs a denial on the goggles, so this changes nothing for DJI's services;
 mods need it (e.g. `ptrace` of the camera service). `core.display` and the other libraries
 never run as processes of their own: the menu patches EW objects and `core.display` changes the
 GUI plane's blending, both of which only the UI process can do.
@@ -131,7 +195,7 @@ Result:
 
 - **`core.menu`** (`device/core/menu`). Entries come from mod manifests (`menu` blocks): the
   host writes them to the version's `menu` file, `core.menu` reads it at start; only core
-  entries go into DJI's More menu, the mods' are in the ROTORLINK console. App mods
+  entries go into DJI's More menu (the Goggles N3 has none: its main menu), the mods' are in the ROTORLINK console. App mods
   therefore need no `.so` at all. A tap starts the mod's binary with `posix_spawn` and `setsid`,
   no shell string. Mods that need dynamic entries call the `menu` service. `Postreload` is
   resolved by name (`MxBindableAbstractMenu_Postreload`), not by vtable slot, and there is no
@@ -150,6 +214,13 @@ Result:
   background layer's opacity, set to 0 and back: never its visibility, which the UI reads back as
   state; hiding the layer moved the UI's key focus to it and could leave the UI blank), and
   screenshots on request (`run/display/screencap.req`).
+  While a popup is the topmost view, `CoreGroup_Draw` and the image, frame and text views' `Draw`
+  return at once for a view that lies completely under opaque pixels of its card (`cull.h`). The UI
+  paints in software, and after a large change its next two updates repaint that area too.
+  The frame file `run/display/popup` is a link to a file in `/tmp` (RAM, 4.6 MB for the console, only
+  while it is open); `rl_ui` reserves the room first and uses a plain file on `/data` when there is
+  none. `core.display` empties the file of an app that crashed. When a popup closes, its card goes
+  first; the console then saves its place aside while it gives the buttons back.
   The console key: LEFT on the home screen opens the console. The gate is DJI's own: the root's
   cursor-key handler acts only while the root's focus is its `DuOSDView` child (with the menu, a
   drawer, the quick bar or a dialog open the focus is elsewhere), and on the home screen it does
@@ -160,8 +231,16 @@ Result:
   started with `RL_LAUNCHED_BY=menu` like a tap). A second press while the console starts starts
   a second instance that cannot take the popup lock and exits. With core.display's `console_key`
   setting off (it is on by default), LEFT reaches the UI untouched. Every new popup slides in
-  from the right edge (ease-out over `limits.popup_slide_ms`), moved on the UI thread; frames copied
-  meanwhile are invalidated in the popup's own coordinates.
+  from the right edge (ease-out over `limits.popup_slide_ms`), moved on the UI thread. A slow
+  round of the UI makes the slide longer, not its steps bigger (`slide.h`); the console draws its
+  content as the first frame (`rl_ui_open_popup_drawn`), so none has to be copied meanwhile. Frames
+  copied meanwhile are invalidated in the popup's own coordinates. A step has to fit the panel's 17 ms:
+  the card's opaque lines are copied, not blended, and until the slide ends a still picture of the
+  screen before it, taken from the last framebuffer while the app draws, stands in for the UI's views
+  below the card, whose icons the UI unpacks at every paint.
+  The worker looks at files and locks every 20 ms; the console key, a button sound and a new popup
+  frame wake it at once (an eventfd, and `rl_ui`'s datagrams on `run/display/ui-sound.sock`: a sound,
+  or `f` for a frame). A frame whose datagram is lost, or from an app with an older `rl_ui`, waits for the 20 ms.
   It also draws the status pills (`badge.h`): a card left of DJI's bottom readouts, as tall as
   their icons (`contract/device.json` `status_badge`), with the pills the mods declare
   (`home.pills` in mod.json, [mods.md](mods.md#home)) in Home order. Each pill is a `pill=` line
@@ -241,8 +320,20 @@ modded UI (which is past its settle time), drops what the old version left for i
 (`run/launch.after-*`, whose ids name the old version's entries, and `run/reload.req`), and
 starts the new version's UI at once, with no stock UI in between; the new UI's core.menu drops
 every launch request from before it. Health, finalize and rollback work as for a start. Not switched in place:
-a move between RAM and `/vendor` (the commit stops the session then), and a new `rld` (the
-running one stays until the next start), so those stop and start as before. A boot session
+a move between RAM and `/vendor` (the commit stops the session then).
+
+A new `rld` hands over. Before the switch the supervisor compares the sha256 of its own binary
+(`/proc/self/exe`) with the new version's `bin/rld`. When they differ it stops the UI, the hub
+and the apps as for a switch and execs the new `rld start`: the same pid, so init's service,
+the session lock and core.link's view of the session stay; its descriptors are close-on-exec,
+so the new `rld` takes the locks again. The new `rld` starts the new UI at once (the old one is
+past its settle time). `--handover` tells it that no UI runs: a stop asked for during the switch
+is not stale for it, and when it does not start (that stop, the kill switch, a failure) it starts
+the stock UI. This is what lets an update over a session's connection (the USB link) change `rld` without ADB:
+core.link restarts with the session, the USB functions stay (they belong to `rl-usbd`, not the
+session), and the client reconnects on the same interface, with no re-enumeration.
+`run/session` names the supervisor's build (`version=`): a supervisor without it predates the
+switch request, so a host stops and starts it instead. A boot session
 that is not yet healthy counts as a good boot when it switches. Restarting a running
 session (`rl start`, the app's Restart) uses the reload request the same way.
 
@@ -251,17 +342,18 @@ session (`rl start`, the app's Restart) uses the reload request the same way.
 `core.menu` starts an entry's app for a launch request, a file `run/menu/launch-<writer>-<pid>-<n>`
 holding `<entry or mod id> [args]`: the same environment and SELinux domain as a tap
 (`dji_services`), the args after the entry's own. The console, rld (after a reload), core.link (the
-PC Display panel, eyepiece-pc) and `rl dev open` write them; an app started from the ADB shell runs
+PC Display panel, the Companion) and `rl dev open` write them; an app started from the ADB shell runs
 as `su` instead, with the shell's environment. One protocol for every writer
 (`device/sdk/rl_request.h`): a request has a name of its own, so none replaces another; it is
 written as `.<name>` and renamed into place, so `core.menu` never reads half of one; `core.menu`
-claims it by renaming exactly that file away before reading it (every 100 ms); a writer that waits
+claims it by renaming exactly that file away before reading it (woken by inotify, and every 100 ms in any
+case); a writer that waits
 for its request to be taken and gives up removes its own file, never another's. The requests need
 the mods running; a new UI drops the ones from before it unread.
 
 ### No panic combo
 
-A frozen but "healthy" UI is handled by power-cycling with BACK held (boot bypass) or by
+A frozen but "healthy" UI is handled by power-cycling and tapping BACK (boot bypass) or by
 power-cycling twice within 30 s of boot (attempt counter). A key combo during a session would
 need a process reading input next to the UI and conflicts with apps that grab the buttons, for no
 extra safety.
@@ -301,6 +393,22 @@ when reading it locally, before staging, stopping a session or changing `/vendor
 CLI or web installer from the same release as the bundle. Updating an already installed old
 version is supported: commit runs the **new staged binary**, not the one being replaced.
 There is no fallback from a refused `settle` or `revert` to unguarded commands.
+
+**Downgrades:** a downgrade below the first version with control protocol 2 (the release after
+0.5.0) is not supported: an older `rl` or app cannot read such an install. Uninstall with the
+newer one (settings and data stay), then install the older version with its own `rl` or app.
+From that version on, installing an older version with a newer host must keep working, so every
+later version keeps three things compatible:
+
+- the upload stage layout (`tmp/stage-<16hex>/files/...` as the host fills it) and the bundle's
+  own `rld commit <stage> [--ram]` interface (its arguments, its exit code and the receipt
+  `state/install_id` it writes): core.link stages, the older bundle's own `rld` commits;
+- the requests core.link answers by running `rld`: the commands, their arguments and exit codes
+  (below) stay;
+- the bundle format: a newer host reads bundles of every version from that one on (`bundle.json`
+  only gains fields, and the schema check accepts the older values);
+- state files (`state/`, `config/`, `run/`, the index): they only gain fields or lines, and none
+  changes its meaning, so an older version reads what a newer one left.
 
 An in-place switch restarts the UI and mods, not the session's `rld`. Its old executable, like
 `rl-usbd` or a mod library still mapped by a child, must stay linked: ext4 refuses to remount
@@ -369,83 +477,298 @@ control link by itself. The mode then lasts until the goggles restart. A tempora
 
 | Interface | Function | Use |
 |---|---|---|
-| 0 | `ffs.rlc0`, control 0 | the web app or `rl`, by convention |
-| 1 | `ffs.rlc1`, control 1 | the PC app, by convention |
-| 2 | DJI's mass storage | SD card |
-| 3–7 | DJI's five bulk channels, unchanged | 4 is DUML (`/bulk/pc`) |
+| 0–1 | DJI's RNDIS | the goggles' USB network (192.168.60.2, set up by DJI's own services), as in stock |
+| 2 | DJI's mass storage | SD card, as in stock |
+| 3 | DJI's bulk channel, unchanged | unused on Goggles 3 |
+| 4 | DJI's bulk channel, unchanged | DUML (`/bulk/pc`) |
+| 5–7 | `ffs.tgp5`–`ffs.tgp7`, placeholders | none: no endpoints, they only hold the numbers |
 | 8 | ADB | maintenance; up without a DUML enable |
-| 9 | `ffs.rlv`, video | one streaming program at a time (PC Display or Screen Cast; `run/video.lock`, `device/lib/usbvideo`) |
+| 9 | `ffs.rlc0`, link 0 | a connection of the control link (below) |
+| 10 | `ffs.rlc1`, link 1 | the same |
 
-Control 0 and control 1 are identical: same protocol, same data. The two exist so a browser and
-a PC app can be connected at the same time; each USB interface is held by one program. Video is
-the only interface with its own purpose. DJI's RNDIS is left out: the controller has 11 IN and
-11 OUT endpoints, and this layout uses 10. Values: `contract/device.json` `usb.*`.
+Interfaces 0–4 are those of DJI's stock mode, endpoint addresses included (DUML stays OUT 0x04 /
+IN 0x85). The two link interfaces are identical (`ff/54/01`, same string) and have no role per
+number: a host claims the lowest free one, the web app only the first and `rl screencast` the
+highest free one (so it leaves the first to the web app). Each USB interface is held by one program, so two
+programs can be connected at once (the web app and the Companion). Values: `contract/device.json` `usb.*`.
 
+- **The endpoint budget.** The controller has 11 IN and 11 OUT endpoints (a hardware limit), and
+  DJI's stock mode already uses most of them. DJI's bulk functions on 3, 5, 6 and 7 are never
+  opened on Goggles 3 (only 4, DUML, is; DJI Assistant uses only 4 too), but the numbers must
+  stay: DUML must remain interface 4, and DJI Assistant's Windows driver claims 3–7 by number.
+  So DJI's function stays on 3 and our placeholders, which cost no endpoints, take 5–7. They
+  look like DJI's bulk interfaces (`ff/43/01`, "BULK Interface") and carry no MS OS descriptor,
+  so Windows never binds WinUSB there. The layout uses 8 IN and 7 OUT endpoints.
+- **RNDIS is part of the mode.** USB-host streamers (Cosmostreamer, Openstreamer) use the
+  goggles' RNDIS network and receive the live view over UDP from port 9003, as in stock. DJI's
+  own services configure `rndis0`; the host takes 192.168.60.1.
+- **The SD card behaves as in stock.** The mode name (`sys.usb.config`) contains
+  `mass_storage` because DJI's `vold` puts the card into the mass storage function only then
+  (it searches the name for that word). When a host configures USB, `vold` unmounts the card
+  from the goggles and exports it; when the host goes away, the goggles take it back. While a
+  PC is connected the goggles therefore have no card (no recording, no album), exactly as in
+  DJI's own mode.
 - **Windows binds WinUSB without a driver step.** Each of our interfaces is its own one-interface
   FunctionFS function (Windows' composite driver fails with code 10 on a function with several)
   carrying an MS OS descriptor (`WINUSB` + `DeviceInterfaceGUID`); the mode has its own
-  bcdDevice so Windows asks for it. Our interfaces never sit on 3–7: DJI Assistant's driver
-  claims those numbers. On this kernel the FunctionFS MS OS flag is bit 4 (bit 3 is
-  SuperSpeedPlus).
+  bcdDevice so Windows asks for it (a new one whenever the interface set changes: Windows caches
+  descriptors per VID, PID and bcdDevice). Our interfaces with endpoints never sit on 3–7: DJI
+  Assistant's driver claims those numbers. On this kernel the FunctionFS MS OS flag is bit 4
+  (bit 3 is SuperSpeedPlus).
 - **Who does what.** `rld boot`, after every boot gate, sets `dji.rotorlink.usb`; init
   (`boot.rc`) creates and mounts the functions and starts `rl-usbd`, which only holds their
-  `ep0`. Once the endpoints exist `rld` sets `sys.usb.config=rotorlink` the way DJI switches its
-  own modes, checks that it bound and otherwise restores the previous mode. `boot.rc`'s extra
-  `none` action removes our links, so DJI's modes (the DUML enable) come back clean.
+  `ep0`. It writes the placeholders' descriptors first: they have no endpoint files, so `rld`'s
+  check that the link interfaces' endpoints exist covers them too. Once the endpoints exist
+  `rld` sets `sys.usb.config=rotorlink,rndis,mass_storage` the way DJI switches its own modes,
+  checks that it bound and otherwise restores the previous mode. `boot.rc`'s extra `none` action
+  removes our links (DJI's removes f1–f8, ours f9–f10), so DJI's modes (the DUML enable) come
+  back clean.
+- **A new layout needs a restart.** init keeps the `boot.rc` it parsed until the next boot. Its
+  setup action first sets `dji.rotorlink.usb_layout` to its mode name; when the functions exist
+  but that value is not this version's mode (an update without a restart), `rld` refuses the
+  switch. Its status reports `usb.restart` when the value differs from the one the installed
+  `boot.rc` sets (none before 0.6.0), so a host's newer server judges an older install right;
+  the web app shows it as "Restart the goggles once". After a revert across a layout change the
+  older `rld` cannot tell: power-cycle once.
 - **`rl-usbd` outlives sessions.** `rld stop` leaves it alone. If it dies the functions pause
   (`no_disconnect`); init restarts it, the kernel then unbinds the gadget, and the new `rl-usbd`
   binds the mode again (about 2 s without USB).
 
 ### Control link
 
-`core.link` (`rotorlink_link`, started by `rld` with every session) serves control 0 and 1 with
-the protocol of [contract/rotorlink-control.proto](../contract/rotorlink-control.proto)
-(protobuf in a small frame, one message per bulk transfer; nanopb on the goggles, ts-proto's
-generated code under [link.ts](../host/core/src/link.ts), prost in eyepiece-pc; `./rl dev proto`
-regenerates both, while `./rl dev proto --ts-only` regenerates only TypeScript using Node).
+`core.link` (`rotorlink_link`, started by `rld` with every session) serves the two link
+interfaces with the protocol of [contract/rotorlink-control.proto](../contract/rotorlink-control.proto)
+(protobuf in a small frame, one frame per bulk transfer; nanopb on the goggles, ts-proto's
+generated code under [link.ts](../host/core/src/link.ts); the Companion codes its few messages by hand
+([link.py](../companion/opendj/platform/link.py)); `rl dev proto`
+regenerates both, while `rl dev proto --ts-only` regenerates only TypeScript using Node).
 CI checks the generated TypeScript against the committed files. It is what a client uses
-for everything a user sees or changes; ADB stays for what needs a root shell.
+for everything, the developer tools' root shell included; ADB only carries the host's own server
+(below) and `rl adb`.
+
+Connections of two kinds, the same frames and the same handler (events and streams included):
+
+- **The session's**: the two link interfaces of the ROTORLINK USB mode, while a session runs;
+  each is a connection of its own.
+- **The host's own server**, over ADB: the host pushes its own bundle's `rotorlink_link` to the temp folder (above) and starts
+  `rotorlink_link --socket <name>` (a random name) in an ADB shell it keeps open
+  ([adblink.ts](../host/core/src/adblink.ts)). The server removes other builds' `host-*` folders,
+  listens on the abstract Unix socket `@<name>`, prints `listening <name>` and serves the one
+  client that connects: `rl` through `adb forward tcp:0 localabstract:<name>` (removed again when
+  it is done), the web app through WebADB's own socket to `localabstract:<name>`. It exits when
+  that client leaves, when nobody connects within `limits.link_accept_ms`, or when its shell's
+  stdin closes (the host or its adb went away), so it is never left behind; a second client is
+  refused. Not stdin and stdout: Windows' `adb.exe` treats them as text (its stdin stops at 0x1a,
+  stdout turns LF into CRLF), a forwarded socket does not. It logs one line per client (its name,
+  `adb`, its protocol) plus refusals and errors. It needs no session and works with nothing
+  installed, a broken install or an older one (0.1.1 to
+  0.3.0 kept their data in `/data/vendor/rotorlink`: it reads that tree when it is the only
+  one, or when 0.3.0 or older is installed, as after a downgrade or a rollback). Requests that need a session (`reload`, `power`, a `set_config` that applies) answer
+  `CODE_NO_UI` without one.
+
+Versions match exactly. `Welcome.protocol` is the server's protocol, the highest value of the
+`Protocol` enum (`PROTOCOL_V1` in 0.5.0 and older, V2 after that). A server answers a `Hello` with
+another protocol with its `Welcome`, then `Closing` with a reason, and serves nothing else. A
+connection without a `Hello` (a client that kept it across a new server, as in a version
+switch) gets one `Closing` that tells it to reconnect, and is not served until it says one. A
+client that gets an older protocol does not use the link: the web app stays on ADB and offers
+nothing but the update until a newer ROTORLINK runs. A newer protocol is an error ("update the
+app"). Over ADB the server is the host's own, so the versions always match. The protocol changes
+without compatibility code: only goggles have to be updatable, not old clients served.
+
+Freeze rule: once a version with a protocol is released (a `v*` tag), its schema is frozen. Any
+change to the messages after that needs a new `Protocol` value. `Hello`, `Welcome` and `Closing`
+never change, so every version can say "update" to every other. `rl dev proto --check-bump`
+compares the schema (comments and whitespace stripped) with the latest `v*` tag; CI runs it with
+the tags fetched and fails without them, locally it skips with a note.
 
 | Request | What it does |
 |---|---|
-| `status` | the session, the apps, and rld's own status (`rld status`, as JSON) |
+| `status` | the build, the apps, and rld's own status (`RldStatus`, with the session's mode and health in `session.info`): core.link links rld's `state.c` and fills it with the same function `rld status` prints as text. Typed throughout: `run/session` and the loader's `run/health` as `SessionInfo` and `LoaderHealth`, a mod's kind and the session's mode as enums; text where it is meant for people (the last boot and crash) or is another program's word (init's state of the stock UI) |
 | `get_config` / `set_config` | a mod's settings, through the one writer (below); with `apply`, a change that is not live reloads the UI |
 | `read_file` / `write_file` | any file the session may read; writes anywhere but `/system` and `/vendor`, whole files only (next to it, renamed at the end) — nothing is restricted beyond what prevents an accident: ADB is root anyway |
-| `get_schema` | one mod's settings as the schema has them (type, label, choices, range, default, live): enough to show them without its `mod.json` (eyepiece-pc does) |
-| `disk_usage` | `df -k` of the mounted block devices |
+| `get_manifest` | one installed mod's `mod.json` as the install wrote it (`manifests/<id>.json`, compact, at most `limits.mod_manifest_max`): its settings, help, secrets, conditions and any later field, without the bundle (PC and phone apps); the goggles' own code reads the line-based `settings` instead |
+| `disk_usage` | the mounted block devices and their space |
 | `reload` | a fresh UI with the mods (`run/reload.req`) |
 | `launch` | an app, as a tap in the menu starts it (below) |
-| `power` | reboot, or switch off as the power button does: the session does it, as for `rld power` (`run/power.req`; it stops the apps, the hub and the link first, so the answer comes before the link closes; `CODE_NO_UI` when no session runs). No capability: older goggles answer `CODE_UNKNOWN_REQUEST` |
+| `power` | reboot, or switch off as the power button does: the session does it, as for `rld power` (`run/power.req`; it stops the apps, the hub and the link first, so the answer comes before the link closes; `CODE_NO_UI` when no session runs) |
+| `start`, `stop`, `boot`, `rollback`, `uninstall`, `leave_ram`, `usb`, `journal` | `rld start`, `stop`, `arm`/`disarm`/`safe`, `rollback`, `uninstall [--purge]`, `leave-ram`, `usb on|off|switch`, `journal` (below) |
+| `new_stage`, `commit`, `settle`, `revert`, `switch_version` | the install: a stage in the temp folder, the stage's own `rld commit`, `rld settle`/`revert` with the receipt's id, and `run/switch.req` for a running session |
+| `shell_exec`, `shell_open`/`input`/`resize`/`close` | root shell for developer tools (one-shot commands and an interactive PTY, streaming output in `ShellData` events): used by the web root terminal, remote screen, file pull, `rl dev shell`/`snap`/`key`/`open`, `rl ui`, `rl logs --all` and `rl screencast --serve`/`--stop`. Each `shell_exec` runs in a process group and a thread of its own, so the interface keeps answering (the web app's status poll included) and its answer may overtake earlier ones; at most `limits.link_shell_execs_max` (4) at once (`CODE_BUSY` beyond), killed with its group at the deadline its client chose (`timeout_ms`, `CODE_TIMEOUT`, also while the client reads none of its output; 0: none, as `rl dev shell <cmd>` sends; the host's helpers use `limits.link_shell_exec_ms`, 60 s, and wait a little longer) or when its client leaves or says Hello again. The answer comes when the command's output ends: a command that leaves a child in the background redirects its output (`foo >/dev/null 2>&1 &`), or the answer waits for the deadline |
 
-A client may `Subscribe` to events: `status` (the session's run files or rld's state changed) and
-`config` (a mod's settings changed, from any client or the goggles' menu). An event names what
-changed; the client asks for the new state. Each interface has its own event thread, so a client
-that stops reading holds up only its own events. The link exists only while a session runs: a
-client takes silence on control 0 as "the mods are not running".
+A client may `Subscribe` to events: `status` (the session's run files or rld's state changed),
+`config` (a mod's settings changed, from any client or the goggles' menu) and `log` (the
+ROTORLINK log's new lines from the moment of the subscription, whole lines in `LogLines`; `rl
+logs -f` uses it). An event names what
+changed; the client asks for the new state. Each connection has its own event thread, so a client
+that stops reading holds up only its own events. The session's connections exist only while a
+session runs: a client takes silence on a link interface as "the mods are not running".
+
+**Frames and connections.** A frame's header carries a channel: 0 for the protobuf messages
+(at most 16 KiB), 1–255 for the streams opened on that connection (raw bytes, at most
+`limits.link_stream_chunk`, 64 KiB, per frame). Per connection core.link runs a reader (it reads
+every frame and hands control messages to a bounded queue), a worker (it answers them in order,
+so a long one, such as a commit's `rld` run of up to minutes, holds up the client's next ones),
+an event thread, one pump per stream, and a writer thread that alone writes the endpoint. Senders
+queue a stack frame around their own buffer and wait for its write: no copy, no producer holding
+a lock across transport I/O, and a pump keeps one stream frame in flight so host flow control
+reaches the mod. The writer keeps frames whole in two FIFO queues, stream frames before control
+frames and a waiting control frame after `limits.link_streams_max` stream frames in a row (conn.c);
+each pump has at most one frame queued and sends a `StreamClosed` only once its stream's last
+frame was written, so that event follows every frame of its stream, while a `StreamClose` answer
+may pass the one frame its pump still had queued, which the client drops (it ended the stream
+before asking, and the channel is not handed out again right away). Stopping the connection
+interrupts the writer and discards the queue, so a transport that stops draining cannot hold up
+cleanup. A new Hello or the client's end ends everything of the connection (its streams, shells
+and commands). On USB the client's end is known only from an unplug: a host program that goes
+away with the cable in (a closed tab, a killed `rl`) leaves its streams, and the mods' state
+with them, until the next Hello on that interface. Nothing transport-specific is in this logic: the reader and writer take a
+connection's two file descriptors, whatever carries them.
+
+**Streams.** A host opens a byte stream to a mod with `StreamOpen{service}` (the mod's id); the
+mod listens on `run/<mod>/stream.sock` ([rl_stream.h](../device/sdk/rl_stream.h)), core.link
+connects there (at most `limits.link_stream_open_ms`, 2 s, so a full accept queue cannot hold the
+worker) and answers `StreamOpened{channel}`. With a `pid` (the client's Launch answered it) it
+checks the listener's credentials (`SO_PEERCRED`) and refuses another process (`CODE_NOT_FOUND`):
+an older instance that still listens while the launched one starts never takes the stream. Bytes go both ways as they come, in frames of that
+channel. A stream ends with `StreamClose`, when the mod closes its end, and with the
+connection; core.link never waits for a mod: it writes to the mod's socket without blocking
+(`limits.link_stream_buffer`, 1 MiB of socket buffer) and drops the stream when that is full
+(`StreamClosed` "the mod stopped reading"), so one stream can never hold up the requests. At most
+`limits.link_streams_max` (4) per connection; the client ends existing streams as soon as the
+reader sees its connection end. The goggles send stream frames first (video never waits behind
+answers or events; after `limits.link_streams_max` stream frames in a row a waiting control frame
+goes). A host keeps one frame in flight and sends waiting stream frames before control frames, so
+video (PC Display) never waits for a request; a request waits for at most 16 stream chunks (1 MiB).
+A host closes only a stream whose unread queue outgrows `limits.link_stream_recv_max` (4 MiB). A client
+holds one connection and opens all its streams on it; the second link interface is for a second
+client (the web app and the Companion side by side), not for one client's stream. Sharing costs a
+stream nothing measurable unless the same connection carries heavy control traffic (file
+transfers back to back), and a client that held both interfaces would push the web app onto ADB.
+Over ADB streams work the same, on the host's own server's connection. PC Display and Screen
+Cast stream this way.
 
 Events are not a heartbeat: they fire on a change, not repeatedly. The web app therefore reads the
 status again every 5 s while it is connected, and WebUSB's `disconnect` event covers a pulled cable
 at once. Two failed reads in a row (one is a hiccup) drop a control link that stopped answering and
-read the status over ADB, which also works when nothing runs: a session that was stopped or disabled
-elsewhere then shows as stopped, not as the last sighting. An ADB transport is reconnected first. If
+read the status over ADB (its server also works when nothing runs): a session that was stopped or
+disabled elsewhere then shows as stopped, not as the last sighting. An ADB transport is reconnected first. If
 neither answers, the connection is lost: the overview says so and offers Reconnect. The goggles
 coming back on USB, or that button, picks them up again — the link if the mods answer, else ADB.
 
-The status also carries the goggles' own battery (`rld`'s JSON, so `rl status`, the web app's chip
+The status also carries the goggles' own battery (`rld status`, so `rl status`, the web app's chip
 and every link client see it). Its only source is the pack's MCU: dji_sys logs its report about
 every two seconds (`DUSS7F ... real_soc:97,bat_on_charge:0,...,temperature:250,...`), and `rld`
 parses the tail of that log — there is no `/sys/class/power_supply` and no battery service on this
 build. Both the session's domain and the ADB shell may read the log (measured).
 
-What stays ADB: install, update, uninstall, start and stop, start at power-on, the kill switch,
-the support report, the root terminal and the remote
-screen. The web app connects ADB for such a step and releases it right after; `rl` always uses
-ADB (on Windows, libusb would open every interface of the goggles, the control interfaces too).
-The web app reboots or switches off over the link only (older goggles answer
-`CODE_UNKNOWN_REQUEST`); `rl reboot` and `rl shutdown` ask the same session through ADB's
-`rld power` until `rl` speaks the control protocol too (#42).
-Head tracking is not part of the control link: PC Display's poses travel with its video, on the
-video interface, where they are produced and used.
+What stays ADB's shell: only pushing and starting the host's own server (and `rl adb`). Every
+operation — reads, state changes and developer tools (the root terminal, `rl dev shell`, remote
+screen, `rl dev snap`/`key`/`open`, `rl ui`, `rl logs --all`) — goes through the control
+protocol on either transport. Both the web app and `rl` use the same transport rule: try a USB
+link interface first (`rl` the lowest free one, the web app only the first), and fall back to ADB
+with the host's own server otherwise.
+Toggling developer mode in the web app stays on the USB link without switching to ADB. `rl` opens
+its link interface per interface (`node-usb` on Linux/macOS; `koffi` + `winusb.dll` by
+`DeviceInterfaceGUID` on Windows, lowest interface number first, avoiding libusb's whole-device
+open); `--adb` or `--serial=S` forces ADB, and `--pr`/`--bundle` on read commands
+uses that bundle's server over ADB. When `rl` falls back to ADB it uses this tree's server (built
+with the NDK and kept while `device/` and `contract/` are unchanged, else the CI bundle's of this
+commit) or `--bundle`/`--pr`.
+
+**The fallback rule.** A transport that works is not switched. When the link drops and no
+operation runs, the web app connects again in the default order — the link once, then ADB with
+its own server — and keeps whichever answers; without ADB it keeps looking for the link (the mods
+restarting). Reconnect does the same. One case skips the link: a session this page stopped took
+its link server with it, so there is nothing to Hello at; the page goes straight to ADB, which
+reads the stopped state (and the Logs and More tabs keep working). An operation that runs (install, start, stop) reconnects
+itself in both the web app and `rl`: it tries the USB link three times, then falls back to ADB.
+Goggles 3 that stay enforcing (the host's server could not switch SELinux, below) are refused at
+once with the reason, and nothing retries.
+
+**A held link.** The web app claims only the first link interface, so the claim itself shows a
+holder in another tab, another browser or another program, and the second interface is left to
+the Companion or a `rl` command. A refused claim keeps the page on ADB with the reason (who usually
+holds it) and the link is not retried every two seconds, so the page never flips between the
+transports; Reconnect, after the other lets go, is the way back. `rl` takes the lowest free one,
+and says so with the likely holders when both are held. DJI Assistant claims neither interface.
+
+A claim refused with Chrome's "an operation that changes interface state is in progress" is not
+another program: it is a state change still in flight — the page's own release after a lost link,
+or the close of its ADB transport a moment earlier. That one is retried for a second or two; only
+a claim that stays refused is reported as a held interface. A link whose Hello fails closes its
+device, so the interface is free for the next attempt instead of looking claimed.
+
+Head tracking is not part of the control requests: PC Display's poses travel with its video, in
+its stream, where they are produced and used.
+
+### Changes: requests that run rld
+
+`rld` stays the only writer of `/vendor` and of boot start. core.link does not write them: for a
+change it runs `rld <command>` and answers with the result. The same commands work from a bare
+ADB shell (`rld help`), for a person debugging the goggles.
+
+**rld's command line is plain text.** A command prints one line for people on stdout and exits
+with 0 (done), 1 (failed), 2 (usage) or 3 (partly done: it did something, not all; the line says
+what). `rld status` prints `name: value` lines. There is no JSON: the hosts get typed data from
+core.link instead (`status` is filled by the same code `rld status` prints from).
+
+**How results get back to the host.** The server runs `rld` in a child (its own session, stdin
+from `/dev/null`; for `start` and `usb switch` in the session's domain), and
+reads its output:
+
+- the last stdout line becomes `Response.message`; exit 0 is `CODE_OK`, any other `CODE_FAILED`
+  (the line says what was done and what not);
+- the long commands (`commit`, `settle`, `revert`, `rollback`, `uninstall`)
+  write their log lines to stderr too, and the server sends each as an `Event.Progress` with the
+  request's id, the step's text and `writing` (whether `/vendor` or the boot trigger is being
+  written); the first one names the command (`rld commit …`);
+- what a host needs as data, the server reads after the command: the commit's result
+  (`Committed`: id, directory, rollback target) from `rld commit`'s own last line, which names
+  what that commit published (the shared receipt `state/install_id` can already be a second
+  commit's); `current` before and after a rollback or revert (`Rolled`), the versions left on
+  `/vendor` after an uninstall (`Uninstalled`), the USB mode's files and `sys.usb.config`
+  (`UsbState`).
+
+**Requests that end the link.** A stop or `boot never` with a session running, and leaving a
+running RAM try, end the session and so the connections it serves (the USB link interfaces). On
+such a connection the server answers `CODE_ENDING` first and runs `rld` after the answer is sent;
+the host then waits for the connection to go, reconnects (ADB, or the link once a new session
+runs) and checks that the session stopped. A revert or an uninstall on a session's connection
+with a session running answers `CODE_NO_UI`: their result (and progress) must reach the host, so
+it stops the session first and sends them over ADB. The host's own server (`--socket`, over ADB)
+is not the session's: it answers once `rld` is done.
+
+**Every request has a timeout**, and the error names the request: read 8 s, write 10 s, start
+30 s, stop 40 s, boot 20 s, settle 60 s, revert 90 s, uninstall 120 s, USB 20 s (`TIMEOUTS` in
+[link.ts](../host/core/src/link.ts)). A commit waits 10 minutes, far beyond any measured one; when
+that passes or the link goes first its result is unconfirmed (`CommitUnconfirmed`), not failed:
+`rl` says to check the status, and the app keeps a "may still be writing, do not switch off"
+warning until a status read shows `/vendor` read-only again.
+
+**The install, step by step** (`install()` in host/core, the same for `rl` and the web app):
+
+1. check: the status, the firmware;
+2. prepare: the plan; a session that cannot switch in place is stopped;
+3. upload: `new_stage`, then every file with `write_file` into `<stage>/files/`. The host keeps
+   up to 8 chunks of 12 KiB in flight (a window of requests), so the link's round trip does not
+   set the speed (a 3.9 MB install of 79 files took 3.0 s over USB, about 1.3 MB/s);
+4. commit: the stage's own `rld commit <stage> [--ram]` writes `/vendor`. This is the dangerous
+   write: the progress lines say `writing`, and `rl` and the app say so until the step ends;
+5. USB mode: over ADB, a real install puts the goggles into the ROTORLINK USB mode
+   (`enterUsbMode`); when the switch cannot be confirmed the install carries on over ADB with a
+   warning;
+6. start: a running session switches in place (`switch_version`; a new `rld` hands over, above),
+   else `start`;
+7. health: the status until the new directory reports healthy;
+8. finish: `settle` (old versions go, boot start as asked), or `revert` to the previous version
+   when health failed.
+
+**SELinux in the server.** The host's own server switches SELinux to permissive when it starts
+with `--socket` and the goggles are enforcing (through `/dev/mem`, as `rld boot` does; safety.md,
+I8). If it stays enforcing it prints `enforcing` and exits 3 before it listens, and the host
+refuses the goggles with the reason (`StaysEnforcing`). The Goggles N3's server neither switches nor
+refuses ("Two layouts, two backends").
 
 ### Mods are all-or-nothing per install
 
@@ -476,20 +799,36 @@ ROTORLINK settings app, the web app's form for a mod's `config` stays as the fal
 | Changes to DJI's own screens | only entries in DJI's menus (`core.menu`) and narrow hooks (`background`) | patching DJI's widget objects per mod breaks with every firmware and takes the stock UI down with it |
 
 Implemented: `device/lib/ui` (`rl_ui.h`; a program opts in with `"use": ["ui"]`) and the
-settings app `core.settings` (More → ROTORLINK, the only entry ROTORLINK adds there, or LEFT
+settings app `core.settings` (More → ROTORLINK, on the N3 ROTORLINK in the main menu, the only entry ROTORLINK adds there, or LEFT
 on the home screen: core.display's console key). It is a
-console with a rail of four categories: Home (read-only status: cards, a row per mod that
-declares one, devices and viewers, recent errors: [mods.md](mods.md#home)), Mods (one row per mod;
+console with a rail of five categories: Home (status: cards, a row per mod that
+declares one, devices and viewers, recent errors; OK on a card or row flips the mod's switch or starts
+its app: [mods.md](mods.md#home)), Mods (one row per mod;
 its page holds everything of it: first its menu entries by their `kind`, a switch or what starts its
 app, then its status card if its `page` block asks for one, its settings, and read-only the strings only the web app sets),
 Logs (rotorlink.log and the logs mods
 declare, in Atkinson Hyperlegible Mono with INF/WRN/ERR badges, warnings and errors by default;
 three dropdowns pick the log, the level and the mod, Left/Right move between them and OK on a line
-shows it in full) and System (reboot, stop until reboot, off permanently: buttons that ask first).
-It opens on the rail at the last category. Up/Down stop at the ends. Right or OK enters a category
-that has a row to select (Home without errors has none); Left or Back returns to the rail; Back
+shows it in full), System (reboot, stop until reboot, off permanently: buttons that ask first) and
+Info (read-only, on one screen: version, uptime, CPU load (the share of time all cores were busy, neither
+idle nor waiting for I/O, between two refreshes, with the load average) and RAM (`MemAvailable`); the CPU's
+temperature, the median of the SoC monitor's channels (`paths.soc_monitor`, `temp0`…, millidegrees; DJI
+starts the monitor and keeps it running, the console only reads it and shows nothing while its `start`
+reads 0); the radio's and the battery's temperature and the fan's speed from DJI's log
+(`rlc_dji_report`, up to 1 MiB back: a report comes every 1 to 6 s, the log can grow by 30 KB/s); the free
+space of the data and vendor partitions. Usage bars turn amber at 80 % and red at 95 %; the partitions' also
+mark the Info tab, so only they are read while another category shows. One `RL_ITEM_METER` tile per reading,
+each a function and a line in `settings.c`'s `INFO` table). It opens on the rail at the last category.
+Up/Down stop at the ends. Right or OK enters a category that has a row to select (Home without
+errors or a mod that has a menu entry has none), or Info while rows are hidden below; there Up/Down scroll a row at a time (the
+toolkit's `scroll` mode: `sel` is how many rows are above); Left or Back returns to the rail; Back
 on the rail closes. The Mods list is in name order; a row only opens its page (Right or OK); on the page Left/Right
 adjust a field or flip the switch, and Back returns to the list.
+With an RC Motion 3 pointing at a row selects it and a trigger click is OK; on a choice its left
+arrow steps back and anything else forward, on a slider only the bar reacts and sets the value
+clicked. A click beside the card closes the console (a mod's page is applied first). A category is
+chosen by clicking it, also from a mod's page (which is applied, as by Back). Its joystick pushed left on the home screen opens
+the console too.
 The status bar's live lines show the mods that declare a `footer`. The host writes the
 settings schema into the installed version (`settings`). A setting marked `"live"` in `mod.json`
 is saved to `config/<id>.conf` as it changes and its mod notices the change itself, so a choice
@@ -672,8 +1011,10 @@ the video plane is not captured.
 ### Web app: offline, one version at a time
 
 The web app is a static site (SvelteKit, every page prerendered; `/app` runs in the browser
-only) with the mod bundle of the same build in it (`static/bundle/rotorlink.zip`, copied in by
-`rl web` and CI). Rule: **the app and the bundle are one pair from one deploy**; a page never
+only) with the mod bundles of the same build in it, one for each goggles model
+(`static/bundle/rotorlink.zip` for the Goggles 3, `rotorlink-zv300.zip` for the N3; copied in by
+`rl web` and CI). The app loads the one for the connected goggles, and every plan refuses a bundle
+built for another model. Rule: **the app and the bundle are one pair from one deploy**; a page never
 installs a bundle of another deploy, and a new app never meets an old bundle.
 
 | Part | Where | Does |
@@ -711,13 +1052,15 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
 [app.svelte.ts](../host/web/src/lib/app.svelte.ts)):
 
 1. **Connect.** One button. Goggles in the ROTORLINK USB mode with the mods running: the
-   control link on control 0, no ADB (status, settings, uploads, logs, memory and storage, a
+   control link on a link interface, no ADB (status, settings, uploads, logs, memory and storage, a
    restart all go over it; settings changed on the goggles or by another client show up through
    its events). Otherwise ADB: enabling it over DUML asks about an untested firmware first; the
    goggles re-enumerate and the app picks them up (polled twice a second). Only when the browser
-   needs a fresh permission for the ADB device does it ask for a second click. With the link in
-   use, a step that needs ADB (install, stop, start, power-on start, the report, developer mode)
-   connects it, and the app releases it afterwards and opens the link again.
+   needs a fresh permission for the ADB device does it ask for a second click. Over ADB the app
+   runs its own server there (above), so the same requests work. With the link in use, a step
+   that needs ADB (install, stop, start, power-on start, the report, developer mode) closes the
+   link and connects ADB; afterwards the app releases ADB and opens the link again when the mods
+   run in the ROTORLINK mode. Never both at once.
 2. **Install.** The mods as cards, the bundle's defaults ticked; Install (on `/vendor`, starts the
    mods now; always the primary action) or "Just try it" (RAM until the goggles restart; over an
    installed version only on previews). Boot start
@@ -745,7 +1088,7 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
 While the connected goggles run an untested or unknown firmware, every page shows a sticky
 warning ([firmware.ts](../host/web/src/lib/firmware.ts)). Saving a setting that needs a reload
 writes `run/reload.req` (what the goggles' settings app does: a new UI without the stock UI in
-between) instead of a full restart. `./rl web` serves `/app/?demo=<screen>` with made-up state
+between) instead of a full restart. `rl web` serves `/app/?demo=<screen>` with made-up state
 for design work ([demo.ts](../host/web/src/lib/demo.ts); not in builds).
 
 ## Boot start
@@ -757,3 +1100,8 @@ the start goes through DJI's saved-command hook: `rld` plants one fixed command 
 `/vendor/rotorlink/boot.rc` (`ctl.loadrc`) and sets the property that starts `rld boot` in the
 stock UI's domain. Every failure ends in the stock UI. Details, gates and the recovery ladder:
 [safety.md](safety.md). Without boot start, sessions start from the host (the ADB shell).
+
+The N3 uses the same saved-command files with `/vendor/rl_boot.rc`: its `rotorlink_boot` service
+starts the stock `dji_glasses` binary with `/vendor/rl_bootstrap.so` preloaded in `dji_services`;
+the starter replaces the process with `/vendor/rl_rld boot`. From there on it is the same code as on
+the Goggles 3, without the switch to permissive and the USB mode.

@@ -26,9 +26,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: ./rl dev build --no-cache
+      - run: pnpm rl dev build --no-cache
       - name: Build the site under the repository's path
-        run: ./rl web --build --base="/${GITHUB_REPOSITORY#*/}" --bundle="$(ls out/rotorlink-*.zip)"
+        run: pnpm rl web --build --base="/${GITHUB_REPOSITORY#*/}" --bundle="$(ls out/rotorlink-*.zip)"
         env:
           VITE_RL_REPO: ${{ github.server_url }}/${{ github.repository }}
       - name: The built site works offline

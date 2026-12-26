@@ -1,4 +1,4 @@
-// The built site (`./rl web --build` → host/web/build, or RL_SITE=<dir>): its service worker,
+// The built site (`rl web --build` → host/web/build, or RL_SITE=<dir>): its service worker,
 // run in a fake scope, precaches every file of the build (each prerendered page, the hashed
 // assets, the bundle, manifest and icons) and accepts only the bundle it was built with; the
 // manifest is installable and its icons exist. Skipped without a build, unless RL_SITE_TEST=1
@@ -9,14 +9,15 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { readBundle } from "../../core/src/bundle.ts";
+import { bundleFileName, readBundle } from "../../core/src/bundle.ts";
+import { device } from "../../core/src/contract.ts";
 import { isCore } from "../../core/src/mod/manifest.ts";
 import { checkManifest, readPng } from "./checks.ts";
 import { fakeWorker } from "./fakeworker.ts";
 
 const SITE = resolve(process.env.RL_SITE ?? fileURLToPath(new URL("../build", import.meta.url)));
 const SW = join(SITE, "service-worker.js");
-const skip = !existsSync(SW) && process.env.RL_SITE_TEST !== "1" && `no ${relative(process.cwd(), SW)} (./rl web --build)`;
+const skip = !existsSync(SW) && process.env.RL_SITE_TEST !== "1" && `no ${relative(process.cwd(), SW)} (rl web --build)`;
 // the SW finds its base path from its own URL; any base works for the test
 const BASE = "https://site.test/some/base/";
 
@@ -73,9 +74,14 @@ test("built site: app, worker and bundle are one pair", { skip }, async () => {
 test("built site: bundle carries ROTORLINK's mods (core only with a marketplace)", {
   skip: skip || (process.env.RL_SITE_TEST !== "1" && !process.env.RL_SITE && "site validation not requested"),
 }, async () => {
-  const bundle = await readBundle(read("bundle/rotorlink.zip"), "local");
-  if (process.env.VITE_RL_MOD_PROXY) assert.ok(bundle.meta.mods.every(({ manifest }) => isCore(manifest.id)));
-  else assert.ok(bundle.meta.mods.some(({ manifest }) => manifest.id === "pcdisplay"), "the mods come with the platform");
+  const zips = files().filter((f) => /^bundle\/rotorlink.*\.zip$/.test(f));
+  assert.ok(zips.includes("bundle/rotorlink.zip"));
+  for (const f of zips) {
+    const bundle = await readBundle(read(f), "local");
+    if (process.env.VITE_RL_MOD_PROXY) assert.ok(bundle.meta.mods.every(({ manifest }) => isCore(manifest.id)), f);
+    else assert.ok(bundle.meta.mods.some(({ manifest }) => !isCore(manifest.id)), `${f}: the mods come with the platform`);
+    assert.equal(f, `bundle/${bundleFileName(bundle.meta.platform ?? device.platform)}`, "each bundle is under its own platform's name");
+  }
 });
 
 test("built site: installable manifest with existing icons, linked from every page", { skip }, () => {

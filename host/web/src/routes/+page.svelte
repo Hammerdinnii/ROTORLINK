@@ -1,7 +1,7 @@
 <script lang="ts">
   import { asset, resolve } from "$app/paths";
   import Icon, { type IconName } from "#web/components/Icon.svelte";
-  import { REPO_URL } from "#web/site.ts";
+  import { BUNDLES, REPO_URL } from "#web/site.ts";
   import firmware from "../../../../contract/firmware.json";
 
   const facts = [
@@ -37,7 +37,7 @@
      (tools/brand_assets.py) lighting its foot, the four facts at their sides -->
 <section class="wrap">
   <div class="hero night">
-    <span class="eyebrow">For DJI Goggles 3 · firmware {firmware.latest}</span>
+    <span class="eyebrow">For DJI Goggles 3 · firmware {firmware.platforms.zv902.latest}</span>
     <h1>Mod your goggles<br /><span class="hl">from a browser tab.</span></h1>
     <p class="lede">
       Connect over USB-C, pick what you want, and ROTORLINK adds it to the goggles' own menu. Nothing
@@ -102,7 +102,7 @@
   <header class="sec"><span class="eyebrow">Checklist</span><h2>Before you start</h2></header>
   <dl class="spec">
     <div><dt>Goggles</dt><dd>DJI Goggles 3</dd></div>
-    <div><dt>Firmware</dt><dd>{firmware.latest} (update with DJI Fly first)</dd></div>
+    <div><dt>Firmware</dt><dd>{firmware.platforms.zv902.latest} (not 01.00.1700 yet){#if BUNDLES.zv300}. Goggles N3: experimental, {firmware.platforms.zv300.latest} only{/if}</dd></div>
     <div><dt>Browser</dt><dd>Chrome or Edge on a computer, or Chrome on Android. iPhone and iPad can't connect (iOS has no WebUSB).</dd></div>
     <div><dt>Cable</dt><dd>USB-C</dd></div>
     <div><dt>Windows</dt><dd>The WinUSB driver for the goggles' <b>BULK Interface (Interface 4)</b>, once (<a href="https://zadig.akeo.ie">Zadig</a>)</dd></div>

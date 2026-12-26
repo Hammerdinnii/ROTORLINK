@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import type { Plugin } from "vite";
 import { serveProxy, type RunningProxy } from "../../proxy/src/server.ts";
 
-/** Starts a local mod proxy with the dev server when RL_MOD_PROXY_LOCAL=1 (`./rl web --local-proxy`). */
+/** Starts a local mod proxy with the dev server when RL_MOD_PROXY_LOCAL=1 (`rl web --local-proxy`). */
 export function modProxy(): Plugin {
   let running: RunningProxy | undefined;
   return {

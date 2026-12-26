@@ -52,7 +52,7 @@
             RL_PYTHON = "${python}/bin/python3";
             pnpm_config_pm_on_fail = "ignore";
             shellHook = ''
-              echo "rotorlink: pnpm install; ./rl doctor"
+              echo "rotorlink: pnpm install; pnpm rl doctor"
             '';
           } // pkgs.lib.optionalAttrs (hasNdk system) {
             ANDROID_NDK_HOME = ndkPath pkgs;
@@ -83,7 +83,7 @@
             pname = "rotorlink-bundle";
             buildPhase = ''
               runHook preBuild
-              ./rl dev build
+              pnpm rl dev build
               runHook postBuild
             '';
             installPhase = ''
@@ -99,7 +99,7 @@
               runHook preBuild
               cp ${bundle}/rotorlink-${version}.zip bundle.zip
               chmod u+w bundle.zip
-              ./rl web --build --bundle=bundle.zip
+              pnpm rl web --build --bundle=bundle.zip
               runHook postBuild
             '';
             installPhase = ''

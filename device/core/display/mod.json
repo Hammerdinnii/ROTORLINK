@@ -2,10 +2,10 @@
   "schema": 2,
   "id": "core.display",
   "name": "Display",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "summary": "Counts the UI's frames for the health check, lets apps hide the UI plane and keep the buttons while they show their own picture, takes screenshots, shows the temperatures of the goggles' battery and main chip, opens the console when the joystick is pushed left on the home screen, can turn off the double tap that opens Real View.",
   "license": "AGPL-3.0-or-later",
-  "build": { "preload": { "src": ["display.c"], "cflags": ["-U_FORTIFY_SOURCE"] } },
+  "build": { "preload": { "src": ["display.c", "../../runtime/common/rlc.c"], "cflags": ["-U_FORTIFY_SOURCE"] } },
   "config": {
     "status_icons": { "type": "enum", "label": "Status icons", "default": "all", "options": ["all", "active", "off"], "live": true, "help": "The status pills mods declare, on the goggles' screen next to DJI's own readouts. all: every pill, coloured when on and muted grey when off. active: only those that are on. off: none." },
     "battery_temp": { "type": "bool", "label": "Battery temperature", "default": true, "live": true, "help": "The temperature of the goggles' own battery, on the goggles' screen left of DJI's battery readout. It is the battery's sensor, not the air or the screens. Status icons does not change it." },

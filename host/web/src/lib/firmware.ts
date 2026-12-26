@@ -1,19 +1,26 @@
 // The firmware warning: shown on every page while connected goggles run a firmware other than
-// the tested one (untested, or not known at all), however the connection came about, or one
-// whose kernel ROTORLINK can't make permissive.
-import type { FirmwareInfo } from "#core/contract.ts";
+// the tested one (untested, or not known at all), however the connection came about.
+import { platformName, type FirmwareInfo } from "#core/contract.ts";
+import { installsEnforcing } from "#core/selinux.ts";
 
 export interface FirmwareWarning {
   title: string;
   body: string;
 }
 
-export function firmwareWarning(fw: FirmwareInfo | null, connected: boolean, enforcing: string | null = null): FirmwareWarning | null {
-  if (connected && enforcing) return { title: "SELinux stays enforcing", body: `${enforcing}.` };
+export function firmwareWarning(fw: FirmwareInfo | null, connected: boolean): FirmwareWarning | null {
   if (!connected || !fw || fw.status === "supported") return null;
+  const flat = installsEnforcing(fw)
+    ? ` Support for the ${platformName(fw.platform)} is experimental.` : "";
+  const advisory = fw.platform === "zv902"
+    ? " Do not update to 01.00.1700 yet — it is not supported."
+    : "";
   return {
     title: fw.version ? `Untested firmware ${fw.version}` : "Unknown firmware",
-    body: `ROTORLINK is tested on firmware ${fw.latest} only. Mods may crash the goggles' menu (it comes back by itself) ` +
-      `or not work at all. Updating the goggles to ${fw.latest} with DJI Fly is the safe choice.`,
+    body: (fw.latest
+      ? `ROTORLINK is tested on firmware ${fw.latest} only. Mods may crash the goggles' menu (it comes back by itself) ` +
+        `or not work at all.${advisory}`
+      : `ROTORLINK has no fully tested firmware for the ${platformName(fw.platform)} yet. Mods may crash the goggles' menu (it comes back by itself) ` +
+        `or not work at all.`) + flat,
   };
 }

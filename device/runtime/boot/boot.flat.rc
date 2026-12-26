@@ -1,0 +1,20 @@
+# rotorlink boot start for Goggles N3 (fw 01.00.0900, SELinux enforcing). Fixed content:
+# never generated. Installed flat at /vendor/rl_boot.rc. The /cache/upgrade_test saved command
+# (the same trigger rld plants on the Goggles 3) sets ctl.loadrc to this file and
+# dji.rotorlink.boot=1. init then starts the stock dji_services_exec binary dji_glasses with
+# /vendor/rl_bootstrap.so preloaded; its constructor replaces the process with
+# `/vendor/rl_rld boot` in u:r:dji_services:s0. DJI's own libraries are untouched.
+#
+# No `class`: `class_reset` must not kill it, and it is `disabled`, so only the property below
+# starts it.
+on property:dji.rotorlink.boot=1
+    start rotorlink_boot
+
+service rotorlink_boot /system/bin/dji_glasses
+    user root
+    group root system input
+    disabled
+    oneshot
+    setenv PATH /system/bin:/system/xbin:/vendor/bin
+    setenv LD_PRELOAD /vendor/rl_bootstrap.so
+    setenv RL_RL_BOOT 1

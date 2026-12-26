@@ -29,6 +29,11 @@
   --warn-soft: #fbefd8;
   --bad: #b42318;
   --bad-soft: #fde8e4;
+  --update: #f28c28;
+  --update-hover: #f59b45;
+  --update-ink: #1f1100;
+  --star: #b85d00;
+  --live-dot: #3ee08a;
   --shadow: 0 1px 2px rgb(40 30 10 / 0.04), 0 6px 20px rgb(40 30 10 / 0.05);
   --shadow-lg: 0 2px 8px rgb(40 30 10 / 0.06), 0 24px 60px rgb(40 30 10 / 0.14);
   --glow: 0 8px 24px rgb(26 86 219 / 0.28);
@@ -56,7 +61,7 @@
   font-weight: 300 700; font-stretch: 100% 125%; font-style: normal; font-display: swap;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     /* the logo's night blue, its lenses' light as the accent */
     --bg: #0a0d12;
     --surface: #12161d;
@@ -77,6 +82,11 @@
     --warn-soft: #33270f;
     --bad: #ff8f7a;
     --bad-soft: #3b1c19;
+    --update: #f28c28;
+    --update-hover: #f59b45;
+    --update-ink: #1f1100;
+    --star: #f2a23a;
+    --live-dot: #3ee08a;
     --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 20px rgb(0 0 0 / 0.3);
     --shadow-lg: 0 2px 8px rgb(0 0 0 / 0.5), 0 24px 60px rgb(0 0 0 / 0.55);
     --glow: 0 8px 26px rgb(76 184 255 / 0.30);
@@ -85,6 +95,41 @@
     --grid: rgb(76 184 255 / 0.09);
     color-scheme: dark;
   }
+}
+/* the same, when the visitor chose dark over a light system setting */
+:root[data-theme="dark"] {
+  /* the logo's night blue, its lenses' light as the accent */
+  --bg: #0a0d12;
+  --surface: #12161d;
+  --surface-2: #1b212b;
+  --ink: #eef1f5;
+  --muted: #99a3b2;
+  --line: #242b36;
+  --line-strong: #3a4454;
+  --accent: #4cb8ff;
+  --accent-2: #3a8eff;
+  --accent-ink: #04121f;
+  --accent-soft: #13283b;
+  --accent-hover: #8dd2ff;
+  --grad: linear-gradient(120deg, #4ccbff 0%, var(--accent-2) 100%);
+  --ok: #7ee08a;
+  --ok-soft: #12301c;
+  --warn: #f2b74f;
+  --warn-soft: #33270f;
+  --bad: #ff8f7a;
+  --bad-soft: #3b1c19;
+  --update: #f28c28;
+  --update-hover: #f59b45;
+  --update-ink: #1f1100;
+  --star: #f2a23a;
+  --live-dot: #3ee08a;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 20px rgb(0 0 0 / 0.3);
+  --shadow-lg: 0 2px 8px rgb(0 0 0 / 0.5), 0 24px 60px rgb(0 0 0 / 0.55);
+  --glow: 0 8px 26px rgb(76 184 255 / 0.30);
+  --hero-glow: rgb(76 184 255 / 0.20);
+  --hero-glow-2: rgb(58 142 255 / 0.14);
+  --grid: rgb(76 184 255 / 0.09);
+  color-scheme: dark;
 }
 /* the dark scheme as a panel, in either scheme: everything inside reads the tokens as usual */
 .night {
@@ -107,6 +152,11 @@
   --warn-soft: #33270f;
   --bad: #ff8f7a;
   --bad-soft: #3b1c19;
+  --update: #f28c28;
+  --update-hover: #f59b45;
+  --update-ink: #1f1100;
+  --star: #f2a23a;
+  --live-dot: #3ee08a;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 20px rgb(0 0 0 / 0.3);
   --shadow-lg: 0 2px 8px rgb(0 0 0 / 0.5), 0 24px 60px rgb(0 0 0 / 0.55);
   --glow: 0 8px 26px rgb(76 184 255 / 0.30);

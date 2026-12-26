@@ -5,7 +5,7 @@
 
   let { prepared, localIds = [], trustedIds = [], currentVersion = null, downgrade = false, endsTry = false }: {
     prepared: LocalPlan | MarketplacePlan; localIds?: string[]; trustedIds?: string[];
-    /** ROTORLINK' version on the goggles, null when it is not installed */
+    /** ROTORLINK's version on the goggles, null when it is not installed */
     currentVersion?: string | null;
     downgrade?: boolean;
     /** a temporary install is running: a persistent install ends it first */
@@ -109,7 +109,7 @@
           </div>
           <p class="small muted">
             Installing persistently first ends the running temporary install: the stock UI returns,
-            then this plan is installed. If the install fails, the goggles keep what was on them
+            then this plan is applied. If the install fails, the goggles keep what was on them
             before the temporary install.
           </p>
         </li>

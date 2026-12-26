@@ -10,16 +10,33 @@
   import { firmwareWarning } from "#web/firmware.ts";
   import { COLORS, DARK } from "#web/pwa.ts";
   import { IS_DEV, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SITE_URL, SOURCE, VERSION } from "#web/site.ts";
+  import { nextThemeMode, themeColorFor, themeLabel } from "#web/theme.ts";
+  import { theme } from "#web/theme.svelte.ts";
   import { updates } from "#web/update.svelte.ts";
+  import firmware from "../../../../contract/firmware.json";
   let { children } = $props();
 
   onMount(() => {
-    updates.idle = () => !app.dev && !app.busy;   // nothing connected, nothing running: a switch costs nothing
+    const stopTheme = theme.start();
+    updates.idle = () => !app.g && !app.busy;   // nothing connected, nothing running: a switch costs nothing
+    updates.busy = () => !!app.busy;
     void updates.start();
+    return stopTheme;
+  });
+  // closing the tab mid-operation (install, apply, restart) leaves the goggles half-changed: the
+  // browser's own "leave site?" box. Attached only while busy, a handler costs the page its bfcache.
+  // Connecting changes nothing worth keeping, and a reload is the way out when it hangs.
+  const LEAVABLE = ["Connecting", "Reconnecting"];
+  $effect(() => {
+    if (!app.busy || LEAVABLE.includes(app.busy)) return;
+    const guard = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };   // returnValue: older browsers
+    addEventListener("beforeunload", guard);
+    return () => removeEventListener("beforeunload", guard);
   });
   // phones: the firmware warning stays on screen, its explanation opens on a tap
   let explain = $state(typeof matchMedia === "undefined" || matchMedia("(min-width: 600px)").matches);
-  const fwWarn = $derived(firmwareWarning(connection.fw, connection.connected, connection.enforcing));
+  let fwNoticeOpen = $state(typeof matchMedia === "undefined" || matchMedia("(min-width: 600px)").matches);
+  const fwWarn = $derived(firmwareWarning(connection.fw, connection.connected));
   const here = (p: string) => page.url.pathname.endsWith(p) ? "page" : undefined;
   // the app's state is in this bundle anyway (UpdateNotice); the header shows whether the mods run
   const running = $derived(connection.connected && app.running && !app.lost);
@@ -28,8 +45,12 @@
 <svelte:head>
   <title>ROTORLINK</title>
   <!-- browser and installed-app title bar: the page background (app.css --bg; previews: --warn-soft) -->
-  <meta name="theme-color" media="(prefers-color-scheme: light)" content={SOURCE === "preview" ? COLORS.warnSoft : COLORS.bg} />
-  <meta name="theme-color" media="(prefers-color-scheme: dark)" content={SOURCE === "preview" ? DARK.warnSoft : DARK.bg} />
+  {#if theme.mode === "system"}
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content={SOURCE === "preview" ? COLORS.warnSoft : COLORS.bg} />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content={SOURCE === "preview" ? DARK.warnSoft : DARK.bg} />
+  {:else}
+    <meta name="theme-color" content={themeColorFor(theme.mode, SOURCE === "preview")} />
+  {/if}
 </svelte:head>
 
 <div class="banners">
@@ -53,6 +74,13 @@
       </div>
     </div>
   {/if}
+  <!-- Temporary notice until firmware 01.00.1700 is supported; remove once verified. -->
+  <div class="fw-advisory" role="alert" data-testid="fw-1700-warning">
+    <details class="wrap fw-advisory-in" bind:open={fwNoticeOpen}>
+      <summary><Icon name="alert" size={20} /><strong>Do not update DJI Goggles 3 to firmware 01.00.1700 yet</strong><span class="why">Why?</span></summary>
+      <span class="fw-advisory-body">ROTORLINK is tested on firmware {firmware.platforms.zv902.latest} only. Firmware 01.00.1700 is not supported yet — stay on {firmware.platforms.zv902.latest} and do not update with DJI Fly or DJI Assistant 2 until support is announced.</span>
+    </details>
+  </div>
   {#if fwWarn}
     <div class="fw" role="alert" data-testid="fw-warning">
       <details class="wrap fw-in" bind:open={explain}>
@@ -77,6 +105,11 @@
         <a href={resolve("/about")} aria-current={here("/about/")}>About</a>
         <a class="hide-sm" href={REPO_URL}>Source</a>
       </nav>
+      <button type="button" class="theme-btn ghost" onclick={() => theme.cycle()}
+        aria-label={`Theme: ${themeLabel(theme.mode)} (switch to ${themeLabel(nextThemeMode(theme.mode))})`}
+        title={`Theme: ${themeLabel(theme.mode)} (switch to ${themeLabel(nextThemeMode(theme.mode))})`}>
+        <Icon name={theme.mode === "light" ? "sun" : theme.mode === "dark" ? "moon" : "contrast"} size={18} />
+      </button>
       <!-- the app, always at the right end and the same size on every page; a green light on its
            corner says the mods run (out of the layout flow, so the bar never moves) -->
       <a class="app" href={resolve("/app")} aria-current={here("/app/") || here("/app/install/")}>
@@ -137,6 +170,14 @@
   .fw details[open] .why { display: none; }
   .fw strong { font-size: 16.5px; }
   .fw span { display: block; font-size: 14px; max-width: 90ch; padding: 4px 0 2px 36px; }
+  .fw-advisory { background: var(--bad-soft); color: var(--ink); font-size: 14.5px; padding-block: 10px; border-bottom: 3px solid var(--bad); }
+  .fw-advisory summary { display: flex; gap: 10px; align-items: center; font-weight: inherit; list-style: none; }
+  .fw-advisory summary::-webkit-details-marker { display: none; }
+  .fw-advisory summary :global(svg) { color: var(--bad); flex: none; }
+  .fw-advisory .why { margin-left: auto; padding: 0 0 0 8px; font-size: 13.5px; text-decoration: underline; color: var(--bad); }
+  .fw-advisory details[open] .why { display: none; }
+  .fw-advisory strong { font-size: 15.5px; }
+  .fw-advisory-body { display: block; font-size: 14px; max-width: 90ch; padding: 4px 0 2px 30px; }
   /* the header: a floating bar, round at both ends */
   .top { padding-top: 16px; }
   .bar { display: flex; align-items: center; gap: 6px 22px; padding: 7px 7px 7px 20px; min-height: 60px; border-radius: var(--r-pill);
@@ -152,7 +193,8 @@
   nav a:hover { color: var(--ink); background: var(--surface-2); }
   /* the page you are on: its name in ink, on a pill */
   nav a[aria-current="page"] { color: var(--ink); background: var(--surface-2); }
-  .app { margin-left: auto; position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 10px 24px; min-height: 44px; border-radius: var(--r-pill);
+  .theme-btn { margin-left: auto; margin-right: -14px; width: 42px; height: 42px; min-height: 0; padding: 0; flex: none; }
+  .app { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 10px 24px; min-height: 44px; border-radius: var(--r-pill);
     font-weight: 650; font-size: 15px; text-decoration: none; background: var(--ink); color: var(--surface);
     transition: background-color 0.15s, box-shadow 0.15s; }
   .app :global(svg) { color: var(--accent-soft); }
@@ -160,7 +202,7 @@
   /* in the app: a ring in the bar's colour, then the accent */
   .app[aria-current="page"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
   /* running: a bright green light with a rim on the button's corner */
-  .app .dot { position: absolute; top: 0; right: 0; color: #3ee08a; width: 11px; height: 11px; outline: 2px solid var(--surface); }
+  .app .dot { position: absolute; top: 0; right: 0; color: var(--live-dot); width: 11px; height: 11px; outline: 2px solid var(--surface); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   main { min-height: 62vh; }
   /* the footer: a night panel, as the home page's poster */
@@ -180,16 +222,24 @@
     .fw strong { font-size: 15px; }
     .fw span { font-size: 13.5px; }
     .fw summary { min-height: 44px; }
+    .fw-advisory { padding-block: 6px; }
+    .fw-advisory strong { font-size: 14.5px; }
+    .fw-advisory-body { font-size: 13.5px; }
+    .fw-advisory summary { min-height: 44px; }
     .top { padding-top: 10px; }
     .bar { padding: 5px 5px 5px 14px; gap: 4px; min-height: 0; }
     /* touch targets: the brand and the nav links get the full 44 px row; the brand shrinks to its mark */
     .brand, nav a, .app { min-height: 44px; display: inline-flex; align-items: center; }
     .top .word { display: none; }
     nav a { padding-inline: 12px; }
+    .theme-btn { width: 44px; height: 44px; margin-right: 0; }
     .app { padding-inline: 18px; }
     .foot { padding: 22px 20px; border-radius: 22px; }
     .foot-nav { margin-right: 0; margin-left: -12px; }
     .foot-nav a { min-height: 44px; display: inline-flex; align-items: center; }
   }
+  /* four entries and the mark in one bar: 360 px phones have no room to spare */
+  @media (max-width: 420px) { nav a { padding-inline: 9px; } .bar { padding-left: 10px; gap: 2px; } .app { padding-inline: 14px; } }
+  @media (max-width: 370px) { nav a { padding-inline: 7px; } .brand img { width: 46px; height: auto; } .app { padding-inline: 12px; } }
   @media (max-width: 720px) { .hide-sm { display: none !important; } }
 </style>

@@ -27,7 +27,7 @@ jobs:
       - run: pnpm test
       - name: Version matches the tag
         run: test "v$(node -p 'require("./package.json").version')" = "${GITHUB_REF_NAME}"
-      - run: ./rl dev build --no-cache
+      - run: pnpm rl dev build --no-cache
       # the zip's name and its bundle.json (what the app and the goggles read) carry the tag's version
       - name: Bundle version matches the tag
         run: |
@@ -38,7 +38,7 @@ jobs:
             echo "::error::bundle $zip has version $got, the tag wants $want"; exit 1
           fi
       # the site embeds the plain device bundle; the release zip then adds the site, a local server and a README to it
-      - run: ./rl web --build --bundle="$(ls out/rotorlink-*.zip)" && node host/release/pack-release.mjs out/rotorlink-*.zip
+      - run: pnpm rl web --build --bundle="$(ls out/rotorlink-*.zip)" && node host/release/pack-release.mjs out/rotorlink-*.zip
         env:
           VITE_RL_REPO: ${{ github.server_url }}/${{ github.repository }}
       # Build provenance: `gh attestation verify <file> -R <owner>/<repo>` checks a download.

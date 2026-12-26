@@ -2,6 +2,7 @@
   // Start: connect the goggles. One button; the stages show while it works, and a second
   // click is asked for only when the browser needs a fresh permission for the ADB device.
   import { app, type ConnectStage } from "#web/app.svelte.ts";
+  import { resolve } from "$app/paths";
   import Icon from "./Icon.svelte";
   import UsbClaimNote from "./UsbClaimNote.svelte";
 
@@ -47,11 +48,18 @@
         <Icon name="unlink" />
         <strong>Disconnected</strong>
         <span>This page let go of the USB connection, nothing else. Nothing on the goggles changed: the mods, start at
-          power-on and every setting are as they were. Other programs (adb, ./rl, eyepiece-pc) can use the connection now.
+          power-on and every setting are as they were. Other programs (adb, rl, the Companion) can use the connection now.
           Connect again any time.</span>
       </div>
     {/if}
 
+    {#if app.noneChosen && !connecting}
+      <div class="note info" role="status">
+        <Icon name="info" />
+        <strong>No device chosen</strong>
+        <span>Goggles not in the list? Check that they are switched on and the USB cable is plugged in, then try again.</span>
+      </div>
+    {/if}
     {#if app.needClick}
       <p class="ask-text">The goggles restarted their USB connection in a new mode. {mobile ? "Tap" : "Click"} below and choose them in the list once more
         (they may show up under a different name).</p>
@@ -123,6 +131,8 @@ sudo udevadm control --reload</pre>
           <p class="small">It turns on the goggles' developer access over USB (ADB), the way DJI's own tools do, and reads what is
             installed. Nothing on the goggles changes until you {tap} Install. A restart of the goggles turns the access off again.</p>
         </details>
+        <p class="small muted">Trouble connecting, or want to check the goggles for other mods?
+          <a href={resolve("/app/diagnostics")}>Run diagnostics</a></p>
       </div>
     {/if}
   </div>

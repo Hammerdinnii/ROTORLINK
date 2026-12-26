@@ -436,8 +436,9 @@ describe("screenrec", { concurrency: 6 }, () => {
     await ended(c);
     d.close();
     const m = g.read("SCREEN_0001.MP4", true), film = m.durations.reduce((a, b) => a + b, 0) / 90;
-    assert.deepEqual(m.keys, [0]);
-    assert.ok(m.samples.slice(1).every((x) => x.length < 80), "what does not change costs next to nothing");
+    // the recorder ran a little longer than the wait: a busy computer sees the next key picture (4 s)
+    assert.ok(m.keys[0] === 0 && m.keys.length <= 2 && (m.keys[1] ?? 120) >= 120, `key pictures at ${m.keys}`);
+    assert.ok(m.samples.every((x, i) => m.keys.includes(i) || x.length < 80), "what does not change costs next to nothing");
     assert.ok(film > 1500, `${film} ms of film of 3600`);
     if (encoders) assert.equal(decode(join(g.folder, "SCREEN_0001.MP4")).length, m.samples.length);
   });

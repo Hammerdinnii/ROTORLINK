@@ -25,6 +25,10 @@
 #endif
 
 int plat_service(const char *name, int start) {
+#ifdef RL_FLAT
+    /* what DJI's own rc starts and stops the stock UI by; ctl.* needs permissive */
+    if (!strcmp(name, RL_INIT_UI_SERVICE)) return plat_prop_set(RL_INIT_TRIGGER_PROPERTY, start ? "1" : "0");
+#endif
     return plat_prop_set(start ? "ctl.start" : "ctl.stop", name);
 }
 
@@ -187,6 +191,9 @@ int plat_prop_set(const char *name, const char *value) {
     char p[RLC_PATH_MAX], dir[RLC_PATH_MAX];
     rlc_path(dir, sizeof dir, "/props");
     rlc_mkdirs(dir, 0755);
+#ifdef RL_FLAT
+    if (!strcmp(name, RL_INIT_TRIGGER_PROPERTY)) return plat_prop_set(strcmp(value, "1") ? "ctl.stop" : "ctl.start", RL_INIT_UI_SERVICE);
+#endif
     /* simulated init: ctl.start/ctl.stop flip init.svc.<name> */
     if (!strcmp(name, "ctl.start") || !strcmp(name, "ctl.stop")) {
         char svc[160];

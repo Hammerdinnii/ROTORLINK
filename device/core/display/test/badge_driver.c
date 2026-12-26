@@ -14,7 +14,7 @@ static uint32_t px[W * H];
 static const char *glyph_name(int icon) {
     static const char *const names[] = RL_HOME_GLYPHS;
     if (icon == RL_ICON_BATTERY) return "battery";
-    if (icon == RL_ICON_CHIP) return "chip";
+    if (icon == RL_ICON_CPU) return "chip";
     for (size_t i = 0; i < RL_HOME_GLYPHS_COUNT; i++) if (rl_ui_icon_named(names[i]) == icon) return names[i];
     return "dot";
 }
@@ -68,7 +68,7 @@ int main(void) {
             printf("\n");
         } else if (!strncmp(line, "temp ", 5) || !strncmp(line, "chip ", 5)) {
             /* temp <degrees>[F]: the battery's; chip <degrees>[F] */
-            badge_add_temp(&st, line[0] == 't' ? RL_ICON_BATTERY : RL_ICON_CHIP, atoi(line + 5), strchr(line, 'F') ? 'F' : 'C');
+            badge_add_temp(&st, line[0] == 't' ? RL_ICON_BATTERY : RL_ICON_CPU, atoi(line + 5), strchr(line, 'F') ? 'F' : 'C');
         } else if (!strcmp(line, "fit")) {
             badge_fit(&st, W);
         } else if (!strcmp(line, "render")) {

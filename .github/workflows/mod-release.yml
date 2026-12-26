@@ -2,6 +2,10 @@ name: Build mod release
 on:
   workflow_call:
     inputs:
+      assets-artifact:
+        description: name of an artifact of this run with files generated for the mod's assets/ (docs/mods.md, "Generated assets")
+        type: string
+        default: ""
       mod-proxy:
         description: mod proxy base URL to announce the release to (POST /repos/github.com/<repository>/-/releases/<tag>); ROTORLINK runs no public proxy, so the default announces nothing
         type: string
@@ -38,9 +42,7 @@ jobs:
           version: 12.23.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: platform/pnpm-lock.yaml
+          node-version: 24   # no cache: jobs of the mod repository could have written it
       - run: pnpm install --frozen-lockfile
         working-directory: platform
       - name: Verify mod and release tag
@@ -65,33 +67,45 @@ jobs:
       - name: Build panel
         if: steps.mod.outputs.panel == 'true'
         working-directory: platform
-        run: ./rl dev panel --dir=../mod
+        run: pnpm rl dev panel --dir=../mod
+      - name: Download generated assets
+        if: inputs.assets-artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ inputs.assets-artifact }}
+          path: generated
       - name: Build mod release
         working-directory: platform
         env:
           MOD_ID: ${{ steps.mod.outputs.id }}
           HAS_PANEL: ${{ steps.mod.outputs.panel }}
+          HAS_ASSETS: ${{ inputs.assets-artifact != '' }}
         run: |
-          if [ "$HAS_PANEL" = true ]; then
-            ./rl dev pack --dir=../mod --panel="out/panels/$MOD_ID"
-          else
-            ./rl dev pack --dir=../mod
-          fi
+          args=(--dir=../mod)
+          if [ "$HAS_PANEL" = true ]; then args+=(--panel="out/panels/$MOD_ID"); fi
+          if [ "$HAS_ASSETS" = true ]; then args+=(--assets=../generated); fi
+          pnpm rl dev pack "${args[@]}"
       - name: Attest mod provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-path: platform/out/rotorlink-mod.zip
+          subject-path: platform/out/rotorlink-mod*.zip
       - name: Publish release
         working-directory: platform
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" out/rotorlink-mod.zip --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" out/rotorlink-mod*.zip --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
       - name: Announce release to the mod proxy
         if: inputs.mod-proxy != ''
         env:
           MOD_PROXY: ${{ inputs.mod-proxy }}
-        # the release is published already; a proxy that is down only delays caching it
         run: |
-          curl -fsS --max-time 30 --retry 3 --retry-all-errors -X POST \
-            "${MOD_PROXY%/}/repos/github.com/$GITHUB_REPOSITORY/-/releases/$GITHUB_REF_NAME" \
-            || echo "::warning::mod proxy did not accept the release"
+          body=$(mktemp)
+          rc=0
+          code=$(curl -sS --fail-with-body --max-time 30 --retry 3 --retry-all-errors -X POST \
+            -o "$body" -w '%{http_code}' \
+            "${MOD_PROXY%/}/repos/github.com/$GITHUB_REPOSITORY/-/releases/$GITHUB_REF_NAME") || rc=$?
+          cat "$body"
+          printf '\nmod proxy: HTTP %s\n' "$code"
+          rm -f "$body"
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          case "$code" in 2??) ;; *) exit 1 ;; esac

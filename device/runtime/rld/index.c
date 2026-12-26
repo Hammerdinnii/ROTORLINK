@@ -36,9 +36,41 @@ static int is_hex(const char *s, size_t len) {
     return 1;
 }
 
+#ifdef RL_FLAT
+#define IDX_FORMAT 1
+static int path_ok(const char *p) {
+    return p[0] == '/' && rlc_valid_relpath(p + 1) &&
+           (!strncmp(p, RL_FLAT_PREFIX, strlen(RL_FLAT_PREFIX)) || !strncmp(p, RL_PATH_CURRENT "/", strlen(RL_PATH_CURRENT "/")));
+}
+/* The fields as the versioned index has them; 0 for a record only the hosts use. */
+static int flat_fields(char **tok, int *nt) {
+    static char file[] = "file";
+    if (*nt == 6 && !strcmp(tok[0], "file") && (!strcmp(tok[1], "vendor") || !strcmp(tok[1], "data"))) {
+        tok[1] = tok[2];
+        tok[2] = tok[3];
+        tok[3] = file;
+    } else if (*nt == 3 && !strcmp(tok[0], "preload")) *nt = 2;
+    else if (*nt == 2 && (!strcmp(tok[0], "layout") || !strcmp(tok[0], "data") || !strcmp(tok[0], "boot_so") || !strcmp(tok[0], "boot_script"))) return 0;
+    return 1;
+}
+#else
+#define IDX_FORMAT RL_INDEX_FORMAT
+#define path_ok rlc_valid_relpath
+#endif
+
 #define FAIL(...) do { snprintf(err, (size_t)errlen, __VA_ARGS__); goto bad; } while (0)
 
 int idx_load(idx_t *x, const char *path, char *err, int errlen) {
+    if (idx_read(x, path, err, errlen) < 0) return -1;
+    if (strcmp(x->sdk, RL_SDK_VERSION) != 0) {
+        snprintf(err, (size_t)errlen, "index SDK %s, runtime SDK %s", x->sdk, RL_SDK_VERSION);
+        idx_free(x);
+        return -1;
+    }
+    return 0;
+}
+
+int idx_read(idx_t *x, const char *path, char *err, int errlen) {
     memset(x, 0, sizeof *x);
     x->files = calloc(IDX_MAX_FILES, sizeof(idx_file));
     if (!x->files) { snprintf(err, (size_t)errlen, "out of memory"); return -1; }
@@ -60,11 +92,14 @@ int idx_load(idx_t *x, const char *path, char *err, int errlen) {
         if (!nt) continue;                      /* spaces only */
 
         if (!have_header) {
-            if (nt != 2 || strcmp(tok[0], "rotorlink-index") || atoi(tok[1]) != RL_INDEX_FORMAT)
-                FAIL("not an index of format %d", RL_INDEX_FORMAT);
+            if (nt != 2 || strcmp(tok[0], IDX_HEADER) || atoi(tok[1]) != IDX_FORMAT)
+                FAIL("not an index of format %d", IDX_FORMAT);
             have_header = 1;
             continue;
         }
+#ifdef RL_FLAT
+        if (!flat_fields(tok, &nt)) continue;
+#endif
         const char *t = tok[0];
         if (!strcmp(t, "version") && nt == 2) {
             if (!rlc_valid_token(tok[1], IDX_TOKEN - 1) || x->version[0]) FAIL("line %d: bad version", lineno);
@@ -77,7 +112,7 @@ int idx_load(idx_t *x, const char *path, char *err, int errlen) {
             snprintf(x->sdk, sizeof x->sdk, "%s", tok[1]);
         } else if (!strcmp(t, "file") && nt == 6) {
             if (x->nfiles >= IDX_MAX_FILES) FAIL("too many files");
-            if (!rlc_valid_relpath(tok[1])) FAIL("line %d: bad path", lineno);
+            if (!path_ok(tok[1])) FAIL("line %d: bad path", lineno);
             if (idx_find(x, tok[1])) FAIL("line %d: duplicate path", lineno);
             char *end;
             unsigned long mode = strtoul(tok[2], &end, 8);
@@ -119,12 +154,16 @@ int idx_load(idx_t *x, const char *path, char *err, int errlen) {
     f = NULL;
     if (!have_header) FAIL("empty index");
     if (!x->version[0] || !x->id[0]) FAIL("missing version or id");
+#ifdef RL_FLAT   /* test builds of 2026-12 had neither it nor a rld: readable, for an update; idx_load refuses to start them */
+    const int old = !x->sdk[0];
+#else
+    const int old = 0;
     if (!x->sdk[0]) FAIL("missing SDK version");
-    if (strcmp(x->sdk, RL_SDK_VERSION) != 0) FAIL("index SDK %s, runtime SDK %s", x->sdk, RL_SDK_VERSION);
-    if (x->npreload < 1 || strcmp(x->preload[0], RL_FILE_LOADER)) FAIL("first preload must be the loader");
+#endif
+    if (x->npreload < 1 || strcmp(x->preload[0], IDX_LOADER)) FAIL("first preload must be the loader");
     for (int i = 0; i < x->npreload; i++)
         if (!idx_find(x, x->preload[i])) FAIL("preload %s not in files", x->preload[i]);
-    if (!idx_find(x, RL_FILE_RLD)) FAIL("index lacks %s", RL_FILE_RLD);
+    if (!old && !idx_find(x, IDX_RLD)) FAIL("index lacks %s", IDX_RLD);
     if (x->rc[0] && !idx_find(x, x->rc)) FAIL("boot_rc %s not in files", x->rc);
     return 0;
 bad:
